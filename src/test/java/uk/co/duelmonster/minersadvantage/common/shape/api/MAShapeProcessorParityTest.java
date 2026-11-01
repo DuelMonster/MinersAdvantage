@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import uk.co.duelmonster.minersadvantage.common.feature.FeatureId;
 import uk.co.duelmonster.minersadvantage.common.shape.builtin.excavation.ExcavationFaceGeometry;
 import uk.co.duelmonster.minersadvantage.common.shape.builtin.excavation.ThreeByThreeGeometry;
-import uk.co.duelmonster.minersadvantage.common.shape.builtin.shaft.ShaftFloorGeometry;
 
 /**
  * Parity suite for built-in shape registration, index selection behavior, and geometry helpers.
@@ -448,40 +447,6 @@ class MAShapeProcessorParityTest {
         2,
         -1,
         -1);
-  }
-
-  /**
-   * Floor anchoring should snap to player feet when origin is inside anchoring window.
-   */
-  @Test
-  /**
-   * Validate floor snap to feet.
-   */
-  void shaftFloorAnchorsToPlayerFeetWhenOriginIsWithinFeetPlusHeightMinusOne() {
-    assertEquals(64, ShaftFloorGeometry.resolveFloorY(66, 64, 3));
-    assertEquals(64, ShaftFloorGeometry.resolveFloorY(64, 64, 3));
-  }
-
-  /**
-   * Origins above anchoring window keep their own Y level.
-   */
-  @Test
-  /**
-   * Validate high origins keep original floor.
-   */
-  void shaftFloorUsesOriginWhenOriginIsAboveFeetPlusHeightMinusOne() {
-    assertEquals(67, ShaftFloorGeometry.resolveFloorY(67, 64, 3));
-  }
-
-  /**
-   * Origins below feet should remain below feet; no forced snapping upward.
-   */
-  @Test
-  /**
-   * Validate below-feet origins stay below.
-   */
-  void shaftFloorUsesOriginWhenOriginIsBelowFeetLevel() {
-    assertEquals(63, ShaftFloorGeometry.resolveFloorY(63, 64, 3));
   }
 
   /**

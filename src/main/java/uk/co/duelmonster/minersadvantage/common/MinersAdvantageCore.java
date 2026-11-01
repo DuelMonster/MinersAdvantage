@@ -69,6 +69,7 @@ import uk.co.duelmonster.minersadvantage.common.network.IlluminationActionPacket
 import uk.co.duelmonster.minersadvantage.common.network.PlayerStateSyncPacket;
 import uk.co.duelmonster.minersadvantage.common.network.SupremeVantagePacket;
 import uk.co.duelmonster.minersadvantage.common.network.packets.PacketProcessSupport;
+import uk.co.duelmonster.minersadvantage.common.services.input.IlluminationTriggerPolicy;
 import uk.co.duelmonster.minersadvantage.common.event.FeatureEventHandler;
 import uk.co.duelmonster.minersadvantage.common.services.core.PlayerStateService;
 import uk.co.duelmonster.minersadvantage.common.services.core.ServerTickOrchestrator;
@@ -472,7 +473,7 @@ public final class MinersAdvantageCore {
       return false;
     }
 
-    if (!isFeatureEnabledForPlayer(player.getUUID().getLeastSignificantBits(), FeatureId.ILLUMINATION)) {
+    if (!isIlluminationEnabledForPlayer(player)) {
       return false;
     }
 
@@ -498,9 +499,34 @@ public final class MinersAdvantageCore {
     } else {
       // Area mode intentionally centers on the player so targeting misses do not offset coverage.
       BlockPos origin = player.blockPosition().above();
-      AgentManager.get().addAgent(player, new IlluminationAgent(player, origin, illuminationConfig, commonConfig));
+      AgentManager.get().addAgent(
+          player,
+          new IlluminationAgent(
+              player,
+              origin,
+              illuminationConfig,
+              commonConfig,
+              () -> isIlluminationEnabledForPlayer(player)));
     }
     return true;
+  }
+
+  private boolean isIlluminationEnabledForPlayer(ServerPlayer player) {
+    if (player == null) {
+      return false;
+    }
+
+    long playerId = player.getUUID().getLeastSignificantBits();
+    if (!isFeatureEnabledForPlayer(playerId, FeatureId.ILLUMINATION)) {
+      return false;
+    }
+
+    SyncCoreService.PlayerSyncState syncState = syncCoreService.getPlayerState(playerId);
+    SyncedClientConfig effectiveConfig = syncState == null ? null : syncState.effectiveConfig();
+    IlluminationConfig illuminationConfig = effectiveConfig == null
+        ? defaultConfig.illumination()
+        : effectiveConfig.illumination();
+    return IlluminationTriggerPolicy.isEnabled(true, illuminationConfig);
   }
 
   /**

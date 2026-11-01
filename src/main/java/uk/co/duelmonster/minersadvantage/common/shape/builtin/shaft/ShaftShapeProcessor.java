@@ -4,9 +4,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeContext;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeProcessor;
-import uk.co.duelmonster.minersadvantage.common.shape.builtin.ShapeGeometryUtils;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -14,7 +14,7 @@ import java.util.Set;
  */
 public final class ShaftShapeProcessor implements MAShapeProcessor {
   /**
-   * Compute a horizontal shaft volume based on player-facing context and configured dimensions.
+   * Compute a horizontal shaft volume centered on the originating block.
    */
   @Override
   /**
@@ -26,15 +26,11 @@ public final class ShaftShapeProcessor implements MAShapeProcessor {
       return Set.of();
     }
 
-    int playerFeetY = context.player() == null ? context.origin().getY() : context.player().blockPosition().getY();
-    int floorOffset = ShaftFloorGeometry.resolveFloorOffset(context.origin().getY(), playerFeetY, context.height());
     return computeAtOrigin(
         context.hitFace(),
-        context.playerFacing(),
         context.width(),
         context.height(),
-        context.depth(),
-        floorOffset);
+        context.depth());
   }
 
   /**
@@ -42,34 +38,25 @@ public final class ShaftShapeProcessor implements MAShapeProcessor {
    */
   public static Set<BlockPos> computeAtOrigin(
       Direction hitFace,
-      Direction playerFacing,
       int width,
       int height,
-      int depth,
-      int floorOffset) {
+      int depth) {
     if (hitFace.getAxis().isVertical()) {
       return Set.of();
     }
 
     LinkedHashSet<BlockPos> out = new LinkedHashSet<>();
     Direction forward = hitFace.getOpposite();
-    Direction right = ShapeGeometryUtils.rightFromForward(forward);
-    BlockPos origin = BlockPos.ZERO;
-
-    int floorY = floorOffset;
-    int minW = ShapeGeometryUtils.minRightBiasedCenteredOffset(width);
-    int maxW = ShapeGeometryUtils.maxRightBiasedCenteredOffset(width);
+    List<ShaftGeometry.Offset> offsets = ShaftGeometry.offsets(
+        forward.getStepX(),
+        forward.getStepZ(),
+        width,
+        height,
+        depth);
 
     // Depth-first traversal gives predictable forward growth for both visuals and behavior parity.
-    for (int d = 0; d < depth; d++) {
-      BlockPos base = new BlockPos(origin.getX(), floorY, origin.getZ()).relative(forward, d);
-      for (int h = 0; h < height; h++) {
-        for (int w = minW; w <= maxW; w++) {
-          if (!ShaftShapePlacement.addIfCapacity(out, null, base, right, w, h)) {
-            return out;
-          }
-        }
-      }
+    for (ShaftGeometry.Offset offset : offsets) {
+      out.add(new BlockPos(offset.x(), offset.y(), offset.z()));
     }
     return out;
   }

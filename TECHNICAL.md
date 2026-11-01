@@ -99,6 +99,8 @@ Gameplay config categories in the server root:
 
 Each block-affecting feature config (Cropination, Cultivation, Excavation, Illumination, Lumbination, Pathanation, Shaftanation, Veination, Ventilation) also controls its own agent scheduler behavior: an enforce-limit flag and a maximum concurrent-instance cap, both applied by `AgentManager` across its active and pending queues. When the enforce-limit flag is disabled, that feature may queue an unlimited number of concurrent agents regardless of the max value. Defaults enable enforcement and allow four concurrent instances per agent type. The in-game configuration screen exposes these controls inline within each feature's own settings screen, under a `Scheduling` section. Captivation and Substitution don't affect blocks and don't expose these controls; they use a fixed internal cap instead.
 
+Player block-break events can queue independent processor instances even while earlier instances of the same type are active; configured per-feature limits, rather than a position-ownership singleton guard, bound that work. Veination, Shaftanation, Ventilation, Excavation, and Lumbination share a per-player five-server-tick trigger cooldown. Agents run as scheduled server-tick work; world reads and mutations are not moved to unsafe background threads.
+
 ### Validation and Clamping
 
 TOML ingestion applies type-safe parsing with range clamping where required. Representative constraints include:
@@ -168,9 +170,23 @@ Veination's drop-anchor handling requires the item entity's owner/thrower identi
 
 Shape selection and preview/dispatch behavior share geometry sizing context so held-key preview and server execution footprints remain aligned. Addon extension details are documented in [SHAPE_API.md](SHAPE_API.md).
 
+Shaftanation's width-and-height cross-section is centered on the originating block for every cardinal travel direction; configured depth advances forward from that cross-section. Odd dimensions are symmetric, while an even width places its extra column to the right of travel and an even height places its extra layer above the origin. Geometry no longer snaps to player-feet Y, so client preview and server excavation remain anchored to the same target. The already-broken origin can leave the initial depth layer empty without stopping the shaft; later empty layers still stop it. The registered shape and fallback worker geometry share the same deterministic shaft geometry.
+
 Shapeless Excavation builds its bounded flood-fill envelope from the initiating block face. Horizontal faces orient depth and cross-section directly from that face; UP/DOWN faces use the fixed world X/Z plane and vertical depth, without consulting player look or facing. Full Ellipsoid's first depth layer may consist only of the already-broken origin; the empty-layer guard skips only that intentional starting tip, and continues to stop excavation at later empty layers.
 
-Agent-driven block breaks are marked in a thread-local scope around `gameMode.destroyBlock`. Fabric and NeoForge break dispatch ignore those nested events, preventing an automated Ventilation break from being reinterpreted as a fresh player-triggered Shaftanation action. Ventilation separately queues its bottom target through `IlluminationAgent`, which applies the normal configured light threshold.
+Agent-driven block breaks are marked in a thread-local scope around `gameMode.destroyBlock`. Fabric and NeoForge break dispatch ignore those nested events, preventing an automated Ventilation break from being reinterpreted as a fresh player-triggered Shaftanation action. The shared block-break cooldown is applied only after a trigger passes feature, hit-face, and tool-preservation checks.
+
+Ventilation carving and its held-key preview use the same deterministic geometry: the clicked block is the center of the horizontal X/Z cross-section, and the first cross-section is at the origin's Y level. `height` extends the volume from that level along the selected vertical direction; the already-broken origin block is allowed to be empty without triggering the later empty-layer stop. The shared Shaftanation/Ventilation hold is active when either feature is enabled; vertical hit faces route only to Ventilation, while horizontal hit faces route only to Shaftanation. Ladder placement follows the center column so wider shafts still receive a single usable ladder run.
+
+## Tree Harvesting Boundaries
+
+Lumbination first discovers connected log components around the trigger. It identifies grounded trunk candidates by resolving the matching sapling (or nether fungus for crimson/warped stems) and asking whether that plant state can survive at the candidate log position. The trigger's vertical trunk trace selects the original base; a supported 2×2 base is kept together for large-tree trunks. When other grounded bases occur in the same connected component, a multi-source breadth-first ownership pass assigns each connected block to its nearest base, favoring the original tree on equal-distance ties. This keeps neighboring trunks from being felled as one tree while still allowing connected branches to be processed.
+
+Warped stems and hyphae additionally recognize vanilla Shroomlight as a connected tree component. Shroomlight participates in traversal and harvesting, but it does not expand trunk bounds, count as a replant target, or enable sapling replanting by itself.
+
+## Illumination Gates
+
+Every illumination trigger requires both the player's effective Illumination feature state and `illumination.enabled`. That policy is checked for direct placement/area requests and for automatic requests from Excavation and Ventilation. Those workers recheck the live state before queuing deferred lighting jobs, and `IlluminationAgent` checks again before placing each torch. Shaftanation's own torch queue applies the same live gate, since those torches are placed directly rather than through `IlluminationAgent`. This prevents a worker that was already running from placing more torches after Illumination is switched off.
 
 ## Testing and Verification
 
@@ -180,6 +196,8 @@ Unit tests target deterministic service behavior and parity-critical logic, incl
 - face-only Shapeless orientation and degenerate Full Ellipsoid starting layers
 - substitution ranking/policy outcomes
 - illumination placement decisions
+- per-player processor cooldown timing and Illumination enablement gates
+- Lumbination warped-tree component identification and grounded-tree ownership decisions
 - farming/harvest decision outputs
 - policy clamping and override behavior
 - sync snapshot shaping and packet-driven flow

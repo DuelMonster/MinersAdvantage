@@ -1066,13 +1066,14 @@ public final class MinersAdvantageConfigScreen {
           mutable.ventilationPlaceLadders, currentServerConfig.ventilation().placeLadders(), gameplayEditable,
           value -> mutable.ventilationPlaceLadders = value);
       addSectionHeading(entries, entryBuilder, "Dimensions");
-      addGameplayInt(entries, entryBuilder, "Width", "Ventilation width in blocks.",
+      addGameplayInt(entries, entryBuilder, "Width", "Horizontal X width of the shaft cross-section.",
           mutable.ventilationRadiusHorizontal, currentServerConfig.ventilation().width(), 1, 32, gameplayEditable,
           value -> mutable.ventilationRadiusHorizontal = value);
-      addGameplayInt(entries, entryBuilder, "Height", "Ventilation height in blocks.",
+      addGameplayInt(entries, entryBuilder, "Height", "Vertical run length of the ventilation shaft.",
           mutable.ventilationRadiusVertical, currentServerConfig.ventilation().height(), 1, 64, gameplayEditable,
           value -> mutable.ventilationRadiusVertical = value);
-      addGameplayInt(entries, entryBuilder, "Depth", "Ventilation depth in blocks.", mutable.ventilationDepth,
+      addGameplayInt(entries, entryBuilder, "Depth", "Horizontal Z depth of the shaft cross-section.",
+          mutable.ventilationDepth,
           currentServerConfig.ventilation().depth(), 1, 64, gameplayEditable,
           value -> mutable.ventilationDepth = value);
       addGameplayInt(entries, entryBuilder, "Processes Per Tick", "Maximum ventilation work units processed per tick.",

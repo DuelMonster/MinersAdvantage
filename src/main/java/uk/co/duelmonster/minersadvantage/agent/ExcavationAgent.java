@@ -24,6 +24,7 @@ import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeIds;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapePrecomputeCache;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeRegistry;
 import uk.co.duelmonster.minersadvantage.common.shape.builtin.excavation.ExcavationFaceGeometry;
+import uk.co.duelmonster.minersadvantage.common.services.input.IlluminationTriggerPolicy;
 import uk.co.duelmonster.minersadvantage.common.services.utility.VeinationRuntimeService;
 
 import java.util.ArrayList;
@@ -36,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Excavation worker that carves a bounded region (or selected shape) and can fan out veination.
@@ -56,6 +58,7 @@ public class ExcavationAgent extends Agent {
   private final int maxBlocksPerTick;
   private final CommonConfig commonConfig;
   private final IlluminationConfig illuminationConfig;
+  private final BooleanSupplier illuminationEnabled;
   private final boolean mineVeins;
   private final VeinationRuntimeService veinationRuntime;
   private final VeinationConfig veinationConfig;
@@ -209,12 +212,52 @@ public class ExcavationAgent extends Agent {
       IlluminationConfig illuminationConfig,
       int selectedShapeIndex,
       net.minecraft.core.Direction hitFace) {
+    this(
+        player,
+        origin,
+        originState,
+        config,
+        commonConfig,
+        width,
+        height,
+        depth,
+        veinationRuntime,
+        veinationConfig,
+        veinationTriggerTool,
+        illuminationConfig,
+        selectedShapeIndex,
+        hitFace,
+        () -> illuminationConfig != null && illuminationConfig.enabled());
+  }
+
+  /**
+   * Full constructor that keeps deferred Illumination work tied to the player's current feature state.
+   */
+  public ExcavationAgent(
+      ServerPlayer player,
+      BlockPos origin,
+      BlockState originState,
+      ExcavationConfig config,
+      CommonConfig commonConfig,
+      int width,
+      int height,
+      int depth,
+      VeinationRuntimeService veinationRuntime,
+      VeinationConfig veinationConfig,
+      ItemStack veinationTriggerTool,
+      IlluminationConfig illuminationConfig,
+      int selectedShapeIndex,
+      net.minecraft.core.Direction hitFace,
+      BooleanSupplier illuminationEnabled) {
     super(player, commonConfig == null ? new CommonConfig() : commonConfig);
     this.origin = origin;
     this.originState = originState == null ? Blocks.AIR.defaultBlockState() : originState;
     this.config = config == null ? MAServerRootConfig.defaults().excavation() : config;
     this.commonConfig = commonConfig == null ? new CommonConfig() : commonConfig;
     this.illuminationConfig = illuminationConfig;
+    this.illuminationEnabled = illuminationEnabled == null
+        ? () -> illuminationConfig != null && illuminationConfig.enabled()
+        : illuminationEnabled;
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.depth = Math.max(1, depth);
@@ -419,7 +462,8 @@ public class ExcavationAgent extends Agent {
    * Optionally enqueue illumination agent for carved area after excavation completes.
    */
   private void maybeQueueIllumination() {
-    if (!commonConfig.autoIlluminate() || illuminationConfig == null || !illuminationConfig.enabled()) {
+    if (!commonConfig.autoIlluminate()
+        || !IlluminationTriggerPolicy.isEnabled(illuminationEnabled.getAsBoolean(), illuminationConfig)) {
       return;
     }
 
@@ -430,7 +474,9 @@ public class ExcavationAgent extends Agent {
     AgentManager manager = AgentManager.get();
     if (manager.getAgentsOfType(player, IlluminationAgent.class).stream()
         .noneMatch(agent -> carvedPositions.stream().anyMatch(agent::owns))) {
-      manager.addAgent(player, new IlluminationAgent(player, carvedPositions, illuminationConfig, commonConfig));
+      manager.addAgent(
+          player,
+          new IlluminationAgent(player, carvedPositions, illuminationConfig, commonConfig, illuminationEnabled));
     }
   }
 

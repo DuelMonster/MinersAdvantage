@@ -62,6 +62,9 @@ import uk.co.duelmonster.minersadvantage.common.feature.harvest.LumbinationCompo
 import uk.co.duelmonster.minersadvantage.common.feature.mining.ExcavationComponent;
 import uk.co.duelmonster.minersadvantage.common.feature.mining.ShaftanationComponent;
 import uk.co.duelmonster.minersadvantage.common.feature.mining.VentilationComponent;
+import uk.co.duelmonster.minersadvantage.common.services.input.BlockBreakProcessorCooldown;
+import uk.co.duelmonster.minersadvantage.common.services.input.IlluminationTriggerPolicy;
+import uk.co.duelmonster.minersadvantage.common.services.input.ShaftVentRouting;
 import uk.co.duelmonster.minersadvantage.common.feature.utility.IlluminationComponent;
 import uk.co.duelmonster.minersadvantage.common.feature.utility.PathanationComponent;
 import uk.co.duelmonster.minersadvantage.common.feature.utility.SubstitutionComponent;
@@ -90,6 +93,7 @@ public final class ModEntry {
   private final MinersAdvantageCore core = new MinersAdvantageCore();
   private final ToolEventHandler toolEvents = new CommonEventHandlerImpl(core);
   private final VeinationRuntimeService veinationRuntime = new VeinationRuntimeService();
+  private final BlockBreakProcessorCooldown blockBreakProcessorCooldown = new BlockBreakProcessorCooldown();
   private final Map<Long, Map<BlockPos, Direction>> lastBreakFaces = new ConcurrentHashMap<>();
 
   /**
@@ -220,8 +224,10 @@ public final class ModEntry {
       String brokenBlockId = blockId(state);
       long playerId = playerId(serverPlayer);
       var playerState = core.playerStateService().getPlayerState(playerId);
-      boolean shaftModeActive = isFeatureEnabled(FeatureId.SHAFTANATION, serverPlayer)
-          && playerState.shaftVentToggled();
+      boolean shaftanationEnabled = isFeatureEnabled(FeatureId.SHAFTANATION, serverPlayer);
+      boolean ventilationEnabled = isFeatureEnabled(FeatureId.VENTILATION, serverPlayer);
+      boolean shaftVentModeActive = playerState.shaftVentToggled()
+          && ShaftVentRouting.isAnyFeatureEnabled(shaftanationEnabled, ventilationEnabled);
       boolean excavationActive = isFeatureEnabled(FeatureId.EXCAVATION, serverPlayer)
           && playerState.isExcavationActive();
       CommonConfig playerCommonConfig = commonConfig(serverPlayer);
@@ -238,16 +244,17 @@ public final class ModEntry {
           ToolPreservationService.warn(serverPlayer);
           return;
         }
+        if (!blockBreakProcessorCooldown.tryTrigger(playerId, serverPlayer.level().getGameTime())) {
+          logProcessorCooldown(serverPlayer, brokenBlockId, pos);
+          return;
+        }
         LogUtils.logDebug("Block break trigger feature=Veination player={} item={} block={} pos={}",
             serverPlayer.getScoreboardName(), itemId, brokenBlockId, pos);
         veinationRuntime.registerDropAnchor(serverPlayer, pos, veinationConfig);
         AgentManager agentManager = AgentManager.get();
-        if (agentManager.getAgentsOfType(serverPlayer, VeinationAgent.class).stream()
-            .noneMatch(agent -> agent.owns(pos))) {
-          agentManager.addAgent(serverPlayer, new VeinationAgent(serverPlayer, pos, state, playerCommonConfig,
-              veinationRuntime, veinationConfig, stack));
-        }
-      } else if (shaftModeActive) {
+        agentManager.addAgent(serverPlayer, new VeinationAgent(serverPlayer, pos, state, playerCommonConfig,
+            veinationRuntime, veinationConfig, stack));
+      } else if (shaftVentModeActive) {
         Direction breakFace = consumeBreakFace(serverPlayer, pos);
         if (breakFace == null) {
           // Unknown face is typically a programmatic/agent break; skip to prevent self-retrigger chains.
@@ -257,73 +264,80 @@ public final class ModEntry {
           return;
         }
         boolean verticalFace = breakFace == Direction.UP || breakFace == Direction.DOWN;
-        if ((!verticalFace || isFeatureEnabled(FeatureId.VENTILATION, serverPlayer))
-            && ToolPreservationService.isProtected(stack, playerCommonConfig)) {
+        if (!ShaftVentRouting.isEnabledForHitFace(verticalFace, shaftanationEnabled, ventilationEnabled)) {
+          return;
+        }
+        if (ToolPreservationService.isProtected(stack, playerCommonConfig)) {
           ToolPreservationService.warn(serverPlayer);
+          return;
+        }
+        if (!blockBreakProcessorCooldown.tryTrigger(playerId, serverPlayer.level().getGameTime())) {
+          logProcessorCooldown(serverPlayer, brokenBlockId, pos);
           return;
         }
         AgentManager agentManager = AgentManager.get();
         if (verticalFace) {
-          if (isFeatureEnabled(FeatureId.VENTILATION, serverPlayer)) {
-            LogUtils.logDebug("Block break trigger feature=Ventilation player={} item={} block={} pos={} face={}",
-                serverPlayer.getScoreboardName(), itemId, brokenBlockId, pos, breakFace);
-            agentManager.addAgent(serverPlayer,
-                new VentilationAgent(serverPlayer, pos, breakFace.getOpposite(),
-                    ventilationConfig(serverPlayer), commonConfig(serverPlayer), veinationRuntime, veinationConfig,
-                    stack,
-                    isFeatureEnabled(FeatureId.ILLUMINATION, serverPlayer) ? illuminationConfig(serverPlayer) : null));
-          }
+          LogUtils.logDebug("Block break trigger feature=Ventilation player={} item={} block={} pos={} face={}",
+              serverPlayer.getScoreboardName(), itemId, brokenBlockId, pos, breakFace);
+          agentManager.addAgent(serverPlayer,
+              new VentilationAgent(serverPlayer, pos, breakFace.getOpposite(),
+                  ventilationConfig(serverPlayer), commonConfig(serverPlayer), veinationRuntime, veinationConfig,
+                  stack,
+                  isIlluminationEnabled(serverPlayer) ? illuminationConfig(serverPlayer) : null,
+                  () -> isIlluminationEnabled(serverPlayer)));
         } else {
           LogUtils.logDebug("Block break trigger feature=Shaftanation player={} item={} block={} pos={} face={}",
               serverPlayer.getScoreboardName(), itemId, brokenBlockId, pos, breakFace == null ? "unknown" : breakFace);
-          if (agentManager.getAgentsOfType(serverPlayer, ShaftanationAgent.class).stream()
-              .noneMatch(agent -> agent.owns(pos))) {
-            agentManager.addAgent(serverPlayer,
-                new ShaftanationAgent(serverPlayer, pos, serverPlayer.getDirection(), shaftanationConfig(serverPlayer),
-                    commonConfig(serverPlayer), illuminationConfig(serverPlayer).lowestLightLevel(), veinationRuntime,
-                    veinationConfig, stack, playerState.selectedShaftanationShapeIndex(), breakFace));
-          }
+          agentManager.addAgent(serverPlayer,
+              new ShaftanationAgent(serverPlayer, pos, serverPlayer.getDirection(), shaftanationConfig(serverPlayer),
+                  commonConfig(serverPlayer), illuminationConfig(serverPlayer).lowestLightLevel(), veinationRuntime,
+                  veinationConfig, stack, playerState.selectedShaftanationShapeIndex(), breakFace,
+                  () -> isIlluminationEnabled(serverPlayer)));
         }
-      } else if (!shaftModeActive && excavationActive) {
+      } else if (!shaftVentModeActive && excavationActive) {
         if (ToolPreservationService.isProtected(stack, playerCommonConfig)) {
           ToolPreservationService.warn(serverPlayer);
+          return;
+        }
+        if (!blockBreakProcessorCooldown.tryTrigger(playerId, serverPlayer.level().getGameTime())) {
+          logProcessorCooldown(serverPlayer, brokenBlockId, pos);
           return;
         }
         LogUtils.logDebug("Block break trigger feature=Excavation player={} item={} block={} pos={}",
             serverPlayer.getScoreboardName(), itemId, brokenBlockId, pos);
         ExcavationConfig excavationConfig = excavationConfig(serverPlayer);
         CommonConfig commonConfig = commonConfig(serverPlayer);
-        IlluminationConfig excavationIlluminationConfig = isFeatureEnabled(FeatureId.ILLUMINATION, serverPlayer)
+        IlluminationConfig excavationIlluminationConfig = isIlluminationEnabled(serverPlayer)
             ? illuminationConfig(serverPlayer)
             : null;
         AgentManager agentManager = AgentManager.get();
-        if (agentManager.getAgentsOfType(serverPlayer, ExcavationAgent.class).stream()
-            .noneMatch(agent -> agent.owns(pos))) {
-          agentManager.addAgent(
-              serverPlayer,
-              new ExcavationAgent(
-                  serverPlayer,
-                  pos,
-                  state,
-                  excavationConfig,
-                  commonConfig,
-                  excavationConfig.width(),
-                  excavationConfig.height(),
-                  excavationConfig.depth(),
-                  veinationRuntime,
-                  veinationConfig,
-                  stack,
-                  excavationIlluminationConfig,
-                  playerState.selectedExcavationShapeIndex(),
-                  consumeBreakFace(serverPlayer, pos)));
-        }
+        agentManager.addAgent(
+            serverPlayer,
+            new ExcavationAgent(
+                serverPlayer,
+                pos,
+                state,
+                excavationConfig,
+                commonConfig,
+                excavationConfig.width(),
+                excavationConfig.height(),
+                excavationConfig.depth(),
+                veinationRuntime,
+                veinationConfig,
+                stack,
+                excavationIlluminationConfig,
+                playerState.selectedExcavationShapeIndex(),
+                consumeBreakFace(serverPlayer, pos),
+                () -> isIlluminationEnabled(serverPlayer)));
       } else if (isFeatureEnabled(FeatureId.LUMBINATION, serverPlayer)) {
         LumbinationConfig lumbinationConfig = lumbinationConfig(serverPlayer);
-        if (isConfiguredAxe(stack, lumbinationConfig) && isConfiguredLog(state, lumbinationConfig)
-            && AgentManager.get().getAgentsOfType(serverPlayer, LumbinationAgent.class).stream()
-                .noneMatch(agent -> agent.owns(pos))) {
+        if (isConfiguredAxe(stack, lumbinationConfig) && isConfiguredLog(state, lumbinationConfig)) {
           if (ToolPreservationService.isProtected(stack, playerCommonConfig)) {
             ToolPreservationService.warn(serverPlayer);
+            return;
+          }
+          if (!blockBreakProcessorCooldown.tryTrigger(playerId, serverPlayer.level().getGameTime())) {
+            logProcessorCooldown(serverPlayer, brokenBlockId, pos);
             return;
           }
           LogUtils.logDebug("Block break trigger feature=Lumbination player={} item={} block={} pos={}",
@@ -549,6 +563,8 @@ public final class ModEntry {
   private void onPlayerLogout(ServerPlayer player) {
     long playerId = playerId(player);
     LogUtils.logInfo("Player logout player={} id={}", player.getScoreboardName(), playerId);
+    blockBreakProcessorCooldown.clear(playerId);
+    lastBreakFaces.remove(playerId);
     SubstitutionAgent.clearRestoreState(player);
     AgentManager.get().clearAgents(player);
     core.workerRuntimeService().abortAllForPlayerWithStats(playerId);
@@ -1073,6 +1089,17 @@ public final class ModEntry {
     return player != null && core.isFeatureEnabledForPlayer(playerId(player), featureId);
   }
 
+  private boolean isIlluminationEnabled(ServerPlayer player) {
+    return IlluminationTriggerPolicy.isEnabled(isFeatureEnabled(FeatureId.ILLUMINATION, player),
+        illuminationConfig(player));
+  }
+
+  private void logProcessorCooldown(ServerPlayer player, String brokenBlockId, BlockPos pos) {
+    LogUtils.logDebug(
+        "Block break trigger ignored player={} block={} pos={} reason=processor-cooldown cooldownTicks={}",
+        player.getScoreboardName(), brokenBlockId, pos, BlockBreakProcessorCooldown.COOLDOWN_TICKS);
+  }
+
   /**
    * Resolve canonical block id string.
    */
@@ -1109,6 +1136,7 @@ public final class ModEntry {
     private final MinersAdvantageCore core = new MinersAdvantageCore();
     private final ToolEventHandler toolEvents = new CommonEventHandlerImpl(core);
     private final VeinationRuntimeService veinationRuntime = new VeinationRuntimeService();
+    private final BlockBreakProcessorCooldown blockBreakProcessorCooldown = new BlockBreakProcessorCooldown();
     private final Map<Long, Map<BlockPos, Direction>> lastBreakFaces = new ConcurrentHashMap<>();
 
     public ModEntry(IEventBus modEventBus, ModContainer modContainer, Dist dist) {
@@ -1152,6 +1180,8 @@ public final class ModEntry {
         }
         long playerId = playerId(player);
         LogUtils.logInfo("Player logout player={} id={}", player.getScoreboardName(), playerId);
+        blockBreakProcessorCooldown.clear(playerId);
+        lastBreakFaces.remove(playerId);
         SubstitutionAgent.clearRestoreState(player);
         AgentManager.get().clearAgents(player);
         core.workerRuntimeService().abortAllForPlayerWithStats(playerId);
@@ -1163,6 +1193,9 @@ public final class ModEntry {
             return;
         }
         for (ServerPlayer player : level.players()) {
+            long playerId = player.getUUID().getLeastSignificantBits();
+            blockBreakProcessorCooldown.clear(playerId);
+            lastBreakFaces.remove(playerId);
             SubstitutionAgent.clearRestoreState(player);
             AgentManager.get().clearAgents(player);
             core.workerRuntimeService().abortAllForPlayerWithStats(player.getUUID().getLeastSignificantBits());
@@ -1359,8 +1392,10 @@ public final class ModEntry {
         ItemStack stack = SubstitutionAgent.effectiveBreakHandStack(serverPlayer, InteractionHand.MAIN_HAND);
         long id = playerId(serverPlayer);
         var playerState = core.playerStateService().getPlayerState(id);
-        boolean shaftModeActive = isFeatureEnabled(FeatureId.SHAFTANATION, serverPlayer)
-            && playerState.shaftVentToggled();
+        boolean shaftanationEnabled = isFeatureEnabled(FeatureId.SHAFTANATION, serverPlayer);
+        boolean ventilationEnabled = isFeatureEnabled(FeatureId.VENTILATION, serverPlayer);
+        boolean shaftVentModeActive = playerState.shaftVentToggled()
+            && ShaftVentRouting.isAnyFeatureEnabled(shaftanationEnabled, ventilationEnabled);
         boolean excavationActive = isFeatureEnabled(FeatureId.EXCAVATION, serverPlayer)
             && playerState.isExcavationActive();
         CommonConfig playerCommonConfig = commonConfig(serverPlayer);
@@ -1376,25 +1411,30 @@ public final class ModEntry {
                 ToolPreservationService.warn(serverPlayer);
                 return;
             }
-            veinationRuntime.registerDropAnchor(serverPlayer, pos, config);
             AgentManager agentManager = AgentManager.get();
-          if (agentManager.getAgentsOfType(serverPlayer, VeinationAgent.class).stream()
-            .noneMatch(agent -> agent.owns(pos))) {
+            if (!blockBreakProcessorCooldown.tryTrigger(id, serverPlayer.level().getGameTime())) {
+                logProcessorCooldown(serverPlayer, blockId(state), pos);
+            } else {
+                veinationRuntime.registerDropAnchor(serverPlayer, pos, config);
                 agentManager.addAgent(serverPlayer, new VeinationAgent(serverPlayer, pos, state, playerCommonConfig, veinationRuntime, config, stack));
             }
-        } else if (shaftModeActive) {
+        } else if (shaftVentModeActive) {
             if (breakFace == null) {
                 return;
             }
             boolean verticalFace = breakFace == Direction.UP || breakFace == Direction.DOWN;
-            if ((!verticalFace || isFeatureEnabled(FeatureId.VENTILATION, serverPlayer))
-                && ToolPreservationService.isProtected(stack, playerCommonConfig)) {
+            if (!ShaftVentRouting.isEnabledForHitFace(verticalFace, shaftanationEnabled, ventilationEnabled)) {
+                return;
+            }
+            if (ToolPreservationService.isProtected(stack, playerCommonConfig)) {
                 ToolPreservationService.warn(serverPlayer);
                 return;
             }
             AgentManager agentManager = AgentManager.get();
-            if (verticalFace) {
-                if (isFeatureEnabled(FeatureId.VENTILATION, serverPlayer)) {
+            if (!blockBreakProcessorCooldown.tryTrigger(id, serverPlayer.level().getGameTime())) {
+                logProcessorCooldown(serverPlayer, blockId(state), pos);
+            } else {
+                if (verticalFace) {
                     agentManager.addAgent(
                         serverPlayer,
                         new VentilationAgent(
@@ -1406,28 +1446,29 @@ public final class ModEntry {
                             veinationRuntime,
                             config,
                             stack,
-                            isFeatureEnabled(FeatureId.ILLUMINATION, serverPlayer)
+                            isIlluminationEnabled(serverPlayer)
                                 ? illuminationConfig(serverPlayer)
-                                : null
+                                : null,
+                            () -> isIlluminationEnabled(serverPlayer)
                         )
                     );
+                } else {
+                    agentManager.addAgent(serverPlayer, new ShaftanationAgent(serverPlayer, pos, serverPlayer.getDirection(), shaftanationConfig(serverPlayer), commonConfig(serverPlayer), illuminationConfig(serverPlayer).lowestLightLevel(), veinationRuntime, config, stack, playerState.selectedShaftanationShapeIndex(), breakFace, () -> isIlluminationEnabled(serverPlayer)));
                 }
-            } else if (agentManager.getAgentsOfType(serverPlayer, ShaftanationAgent.class).stream()
-                .noneMatch(agent -> agent.owns(pos))) {
-                agentManager.addAgent(serverPlayer, new ShaftanationAgent(serverPlayer, pos, serverPlayer.getDirection(), shaftanationConfig(serverPlayer), commonConfig(serverPlayer), illuminationConfig(serverPlayer).lowestLightLevel(), veinationRuntime, config, stack, playerState.selectedShaftanationShapeIndex(), breakFace));
             }
-        } else if (!shaftModeActive && excavationActive) {
+        } else if (!shaftVentModeActive && excavationActive) {
             if (ToolPreservationService.isProtected(stack, playerCommonConfig)) {
                 ToolPreservationService.warn(serverPlayer);
                 return;
             }
-            ExcavationConfig excavationConfig = excavationConfig(serverPlayer);
-            IlluminationConfig excavationIlluminationConfig = isFeatureEnabled(FeatureId.ILLUMINATION, serverPlayer)
-                ? illuminationConfig(serverPlayer)
-                : null;
-            AgentManager agentManager = AgentManager.get();
-          if (agentManager.getAgentsOfType(serverPlayer, ExcavationAgent.class).stream()
-            .noneMatch(agent -> agent.owns(pos))) {
+            if (!blockBreakProcessorCooldown.tryTrigger(id, serverPlayer.level().getGameTime())) {
+                logProcessorCooldown(serverPlayer, blockId(state), pos);
+            } else {
+                ExcavationConfig excavationConfig = excavationConfig(serverPlayer);
+                IlluminationConfig excavationIlluminationConfig = isIlluminationEnabled(serverPlayer)
+                    ? illuminationConfig(serverPlayer)
+                    : null;
+                AgentManager agentManager = AgentManager.get();
                 agentManager.addAgent(
                     serverPlayer,
                     new ExcavationAgent(
@@ -1444,20 +1485,23 @@ public final class ModEntry {
                         stack,
                         excavationIlluminationConfig,
                         playerState.selectedExcavationShapeIndex(),
-                        breakFace
+                        breakFace,
+                        () -> isIlluminationEnabled(serverPlayer)
                     )
                 );
             }
         } else if (isFeatureEnabled(FeatureId.LUMBINATION, serverPlayer)) {
             LumbinationConfig lumbinationConfig = lumbinationConfig(serverPlayer);
-            if (isConfiguredAxe(stack, lumbinationConfig) && isConfiguredLog(state, lumbinationConfig)
-                && AgentManager.get().getAgentsOfType(serverPlayer, LumbinationAgent.class).stream()
-                    .noneMatch(agent -> agent.owns(pos))) {
+            if (isConfiguredAxe(stack, lumbinationConfig) && isConfiguredLog(state, lumbinationConfig)) {
                 if (ToolPreservationService.isProtected(stack, playerCommonConfig)) {
                     ToolPreservationService.warn(serverPlayer);
                     return;
                 }
-                AgentManager.get().addAgent(serverPlayer, new LumbinationAgent(serverPlayer, pos, state, lumbinationConfig, commonConfig(serverPlayer)));
+                if (!blockBreakProcessorCooldown.tryTrigger(id, serverPlayer.level().getGameTime())) {
+                    logProcessorCooldown(serverPlayer, blockId(state), pos);
+                } else {
+                    AgentManager.get().addAgent(serverPlayer, new LumbinationAgent(serverPlayer, pos, state, lumbinationConfig, commonConfig(serverPlayer)));
+                }
             }
         }
 
@@ -1836,6 +1880,17 @@ public final class ModEntry {
 
     private boolean isFeatureEnabled(FeatureId featureId, ServerPlayer player) {
         return player != null && core.isFeatureEnabledForPlayer(playerId(player), featureId);
+    }
+
+    private boolean isIlluminationEnabled(ServerPlayer player) {
+        return IlluminationTriggerPolicy.isEnabled(isFeatureEnabled(FeatureId.ILLUMINATION, player),
+            illuminationConfig(player));
+    }
+
+    private void logProcessorCooldown(ServerPlayer player, String brokenBlockId, BlockPos pos) {
+        LogUtils.logDebug(
+            "Block break trigger ignored player={} block={} pos={} reason=processor-cooldown cooldownTicks={}",
+            player.getScoreboardName(), brokenBlockId, pos, BlockBreakProcessorCooldown.COOLDOWN_TICKS);
     }
 
     private static boolean isPickaxeTool(ItemStack stack) {

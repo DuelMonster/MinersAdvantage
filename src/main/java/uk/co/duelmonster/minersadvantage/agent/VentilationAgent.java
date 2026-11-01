@@ -14,18 +14,21 @@ import uk.co.duelmonster.minersadvantage.common.config.IlluminationConfig;
 import uk.co.duelmonster.minersadvantage.common.config.MAServerRootConfig;
 import uk.co.duelmonster.minersadvantage.common.config.VeinationConfig;
 import uk.co.duelmonster.minersadvantage.common.config.VentilationConfig;
+import uk.co.duelmonster.minersadvantage.common.feature.mining.VentilationGeometry;
+import uk.co.duelmonster.minersadvantage.common.services.input.IlluminationTriggerPolicy;
 import uk.co.duelmonster.minersadvantage.common.services.utility.VeinationRuntimeService;
 
 import java.util.Deque;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
+import java.util.function.BooleanSupplier;
 
 /**
- * Vent-shaft worker that carves vertical columns and optionally ladders/torch support for downward runs.
+ * Vent-shaft worker that carves vertical volumes and optionally ladders/torch support for downward runs.
  */
 public class VentilationAgent extends Agent {
-  private record VentTarget(BlockPos pos, int depth) {
+  private record VentTarget(BlockPos pos, int depth, boolean centerColumn) {
   }
 
   private final BlockPos origin;
@@ -41,6 +44,7 @@ public class VentilationAgent extends Agent {
   private final VeinationRuntimeService veinationRuntime;
   private final VeinationConfig veinationConfig;
   private final IlluminationConfig illuminationConfig;
+  private final BooleanSupplier illuminationEnabled;
   private ItemStack veinationTriggerTool;
   private int ladderPlacements = 0;
   private BlockPos lowestDugPos;
@@ -114,12 +118,37 @@ public class VentilationAgent extends Agent {
       VeinationConfig veinationConfig,
       ItemStack veinationTriggerTool,
       IlluminationConfig illuminationConfig) {
+    this(
+        player,
+        origin,
+        direction,
+        config,
+        commonConfig,
+        veinationRuntime,
+        veinationConfig,
+        veinationTriggerTool,
+        illuminationConfig,
+        () -> illuminationConfig != null && illuminationConfig.enabled());
+  }
+
+  /**
+   * Full constructor that keeps the delayed bottom-light request tied to current feature state.
+   */
+  public VentilationAgent(
+      ServerPlayer player,
+      BlockPos origin,
+      Direction direction,
+      VentilationConfig config,
+      CommonConfig commonConfig,
+      VeinationRuntimeService veinationRuntime,
+      VeinationConfig veinationConfig,
+      ItemStack veinationTriggerTool,
+      IlluminationConfig illuminationConfig,
+      BooleanSupplier illuminationEnabled) {
     super(player, commonConfig == null ? new CommonConfig() : commonConfig);
     this.origin = origin;
     this.direction = direction == Direction.UP ? Direction.UP : Direction.DOWN;
     this.config = config == null ? MAServerRootConfig.defaults().ventilation() : config;
-    int ventDepth = Math.max(1, this.config.height());
-
     this.ticksPerBlock = commonConfig == null ? 1 : Math.max(1, commonConfig.ticksPerBlock());
     int globalMaxBlocksPerTick = commonConfig == null ? 1 : Math.max(1, commonConfig.maxBlocksPerTick());
     this.maxBlocksPerTick = Math.max(1, Math.min(globalMaxBlocksPerTick, this.config.processesPerTick()));
@@ -128,10 +157,20 @@ public class VentilationAgent extends Agent {
     this.veinationRuntime = veinationRuntime;
     this.veinationConfig = veinationConfig;
     this.illuminationConfig = illuminationConfig;
+    this.illuminationEnabled = illuminationEnabled == null
+        ? () -> illuminationConfig != null && illuminationConfig.enabled()
+        : illuminationEnabled;
     this.veinationTriggerTool = veinationTriggerTool == null ? ItemStack.EMPTY : veinationTriggerTool.copy();
 
-    for (int depth = 1; depth <= ventDepth; depth++) {
-      queue.add(new VentTarget(origin.relative(this.direction, depth).immutable(), depth));
+    for (VentilationGeometry.Target target : VentilationGeometry.targets(
+        this.direction == Direction.UP,
+        this.config.width(),
+        this.config.height(),
+        this.config.depth())) {
+      queue.add(new VentTarget(
+          origin.offset(target.xOffset(), target.yOffset(), target.zOffset()).immutable(),
+          target.layer(),
+          target.centerColumn()));
     }
 
     if (this.direction == Direction.DOWN && this.config.placeLadders()) {
@@ -160,7 +199,7 @@ public class VentilationAgent extends Agent {
       }
 
       if (target.depth() != activeVentLayer) {
-        if (activeVentLayer != Integer.MIN_VALUE && !activeVentLayerHasNonAir) {
+        if (activeVentLayer > 0 && !activeVentLayerHasNonAir) {
           ventEmptyLayerAborted = true;
           queue.clear();
           break;
@@ -182,7 +221,7 @@ public class VentilationAgent extends Agent {
 
           if (direction == Direction.DOWN) {
             lowestDugPos = pos.immutable();
-            if (config.placeLadders()) {
+            if (config.placeLadders() && target.centerColumn()) {
               // Prepended so ladder placement runs from far-to-near once digging completes.
               ladderQueue.addFirst(pos.immutable());
             }
@@ -219,8 +258,7 @@ public class VentilationAgent extends Agent {
 
   private void maybeQueueBottomIllumination() {
     if ((commonConfig != null && !commonConfig.autoIlluminate())
-        || illuminationConfig == null
-        || !illuminationConfig.enabled()) {
+        || !IlluminationTriggerPolicy.isEnabled(illuminationEnabled.getAsBoolean(), illuminationConfig)) {
       return;
     }
 
@@ -228,7 +266,7 @@ public class VentilationAgent extends Agent {
     if (manager.getAgentsOfType(player, IlluminationAgent.class).stream()
         .noneMatch(agent -> agent.owns(lowestDugPos))) {
       manager.addAgent(player,
-          new IlluminationAgent(player, List.of(lowestDugPos), illuminationConfig, commonConfig));
+          new IlluminationAgent(player, List.of(lowestDugPos), illuminationConfig, commonConfig, illuminationEnabled));
     }
   }
 

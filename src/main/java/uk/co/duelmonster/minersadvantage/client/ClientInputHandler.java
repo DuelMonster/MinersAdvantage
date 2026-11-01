@@ -338,13 +338,17 @@ public final class ClientInputHandler {
       message.append("Excavation Shape: ").append(excavationName);
     }
     if (shaftChanged || shaftActivated) {
-      String shaftName = MAShapeRegistry.byIndex(FeatureId.SHAFTANATION, current.selectedShaftanationShapeIndex())
-          .map(shape -> shape.displayName())
-          .orElse("#" + current.selectedShaftanationShapeIndex());
       if (!message.isEmpty()) {
         message.append(" | ");
       }
-      message.append("Shaft Shape: ").append(shaftName);
+      if (shaftChanged) {
+        String shaftName = MAShapeRegistry.byIndex(FeatureId.SHAFTANATION, current.selectedShaftanationShapeIndex())
+            .map(shape -> shape.displayName())
+            .orElse("#" + current.selectedShaftanationShapeIndex());
+        message.append("Shaft Shape: ").append(shaftName);
+      } else {
+        message.append("Shaftanation/Ventilation Active");
+      }
     }
 
     Minecraft minecraft = Minecraft.getInstance();

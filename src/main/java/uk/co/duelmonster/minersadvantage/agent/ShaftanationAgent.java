@@ -18,7 +18,8 @@ import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeIds;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapePrecomputeCache;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeRegistry;
 import uk.co.duelmonster.minersadvantage.common.shape.builtin.ShapeGeometryUtils;
-import uk.co.duelmonster.minersadvantage.common.shape.builtin.shaft.ShaftFloorGeometry;
+import uk.co.duelmonster.minersadvantage.common.shape.builtin.shaft.ShaftGeometry;
+import uk.co.duelmonster.minersadvantage.common.shape.builtin.shaft.ShaftShapeProcessor;
 import uk.co.duelmonster.minersadvantage.common.services.utility.VeinationRuntimeService;
 
 import java.util.ArrayList;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 
 /**
  * Shaft-digging worker that carves a directional tunnel and optionally places torches afterward.
@@ -54,6 +56,7 @@ public class ShaftanationAgent extends Agent {
   private final int maxBlocksPerTick;
   private final boolean autoIlluminate;
   private final int torchLowestLightLevel;
+  private final BooleanSupplier illuminationEnabled;
   private final boolean mineVeins;
   private final CommonConfig commonConfig;
   private final VeinationRuntimeService veinationRuntime;
@@ -186,9 +189,46 @@ public class ShaftanationAgent extends Agent {
       ItemStack veinationTriggerTool,
       int selectedShapeIndex,
       Direction hitFace) {
+    this(
+        player,
+        origin,
+        direction,
+        config,
+        commonConfig,
+        torchLowestLightLevel,
+        veinationRuntime,
+        veinationConfig,
+        veinationTriggerTool,
+        selectedShapeIndex,
+        hitFace,
+        () -> true);
+  }
+
+  /**
+   * Full constructor that keeps shaft-owned torch jobs tied to current Illumination state.
+   */
+  public ShaftanationAgent(
+      ServerPlayer player,
+      BlockPos origin,
+      Direction direction,
+      ShaftanationConfig config,
+      CommonConfig commonConfig,
+      int torchLowestLightLevel,
+      VeinationRuntimeService veinationRuntime,
+      VeinationConfig veinationConfig,
+      ItemStack veinationTriggerTool,
+      int selectedShapeIndex,
+      Direction hitFace,
+      BooleanSupplier illuminationEnabled) {
     super(player, commonConfig == null ? new CommonConfig() : commonConfig);
     this.origin = origin;
-    this.direction = direction != null && direction.getAxis().isHorizontal() ? direction : player.getDirection();
+    Direction hitDirection = hitFace == null ? null : hitFace.getOpposite();
+    Direction shaftDirection = hitDirection != null && hitDirection.getAxis().isHorizontal()
+        ? hitDirection
+        : direction;
+    this.direction = shaftDirection != null && shaftDirection.getAxis().isHorizontal()
+        ? shaftDirection
+        : player.getDirection();
     this.config = config == null ? MAServerRootConfig.defaults().shaftanation() : config;
     this.targetDepth = Math.max(1, this.config.depth());
     this.shaftWidth = Math.max(1, this.config.width());
@@ -197,7 +237,9 @@ public class ShaftanationAgent extends Agent {
     this.ticksPerBlock = commonConfig == null ? 1 : Math.max(1, commonConfig.ticksPerBlock());
     int globalMaxBlocksPerTick = commonConfig == null ? 1 : Math.max(1, commonConfig.maxBlocksPerTick());
     this.maxBlocksPerTick = Math.max(1, Math.min(globalMaxBlocksPerTick, this.config.processesPerTick()));
-    this.autoIlluminate = commonConfig == null || commonConfig.autoIlluminate();
+    this.illuminationEnabled = illuminationEnabled == null ? () -> true : illuminationEnabled;
+    this.autoIlluminate = (commonConfig == null || commonConfig.autoIlluminate())
+        && this.illuminationEnabled.getAsBoolean();
     this.torchLowestLightLevel = Math.max(0, torchLowestLightLevel);
     this.mineVeins = commonConfig == null || commonConfig.mineVeins();
     this.commonConfig = commonConfig;
@@ -205,7 +247,6 @@ public class ShaftanationAgent extends Agent {
     this.veinationConfig = veinationConfig;
     this.veinationTriggerTool = veinationTriggerTool == null ? ItemStack.EMPTY : veinationTriggerTool.copy();
 
-    int floorY = ShaftFloorGeometry.resolveFloorY(origin.getY(), player.blockPosition().getY(), this.shaftHeight);
     var selectedShape = MAShapeRegistry.byIndex(FeatureId.SHAFTANATION, selectedShapeIndex);
     if (selectedShape.isPresent()) {
       MAShapeDimensions.Dimensions dimensions = MAShapeDimensions.shaftFromConfig(this.shaftWidth, this.shaftHeight,
@@ -221,26 +262,22 @@ public class ShaftanationAgent extends Agent {
           dimensions.height(),
           dimensions.depth());
       Set<BlockPos> shapePositions = MAShapePrecomputeCache.compute(selectedShape.get(), context);
-      if (MAShapeIds.SHAFTANATION_SHAFT.equals(selectedShape.get().id())) {
-        shapePositions = clampStraightShaftHeight(shapePositions, floorY, this.shaftHeight);
-      }
       Set<BlockPos> queuedPositions = excludeOriginIfPresent(shapePositions, origin);
       queue.addAll(
           orderShaftPositions(
               queuedPositions,
-              new BlockPos(origin.getX(), floorY, origin.getZ()),
+              origin,
               this.direction,
               this.shaftWidth,
               this.shaftHeight,
               this.targetDepth,
               0,
-              origin.getY() - floorY,
+              -ShapeGeometryUtils.minRightBiasedCenteredOffset(this.shaftHeight),
               staircaseLayerRisePerDepth(selectedShape.get().id())));
 
       if (autoIlluminate) {
         int halfWidth = shaftWidth / 2;
-        BlockPos floorOrigin = new BlockPos(origin.getX(), floorY, origin.getZ());
-        BlockPos[] floorByDepth = collectDepthFloorBases(queuedPositions, floorOrigin, this.direction,
+        BlockPos[] floorByDepth = collectDepthFloorBases(queuedPositions, origin, this.direction,
             this.targetDepth);
         for (int depth = 1; depth < targetDepth; depth++) {
           BlockPos torchBase = floorByDepth[depth];
@@ -250,37 +287,44 @@ public class ShaftanationAgent extends Agent {
           addTorchTargets(torchBase, halfWidth);
         }
       }
-      logQueueHeightSummary("shape", floorY);
+      logQueueHeightSummary("shape", origin.getY());
       return;
     }
 
-    int halfWidth = shaftWidth / 2;
-    boolean alongZ = this.direction.getAxis() == Direction.Axis.Z;
-    BlockPos floorOrigin = new BlockPos(origin.getX(), floorY, origin.getZ());
-    ArrayList<BlockPos> fallbackPositions = new ArrayList<>();
-    for (int depth = 0; depth < targetDepth; depth++) {
-      BlockPos base = floorOrigin.relative(this.direction, depth);
-      for (int w = -halfWidth; w <= halfWidth; w++) {
-        for (int h = 0; h < shaftHeight; h++) {
-          fallbackPositions.add((alongZ ? base.offset(w, h, 0) : base.offset(0, h, w)).immutable());
+    Set<BlockPos> fallbackOffsets = ShaftShapeProcessor.computeAtOrigin(
+        this.direction.getOpposite(),
+        shaftWidth,
+        shaftHeight,
+        targetDepth);
+    ArrayList<BlockPos> fallbackPositions = new ArrayList<>(fallbackOffsets.size());
+    for (BlockPos offset : fallbackOffsets) {
+      fallbackPositions.add(origin.offset(offset.getX(), offset.getY(), offset.getZ()).immutable());
+    }
+    if (autoIlluminate) {
+      BlockPos[] floorByDepth = collectDepthFloorBases(
+          new java.util.LinkedHashSet<>(fallbackPositions),
+          origin,
+          this.direction,
+          targetDepth);
+      for (int depth = 1; depth < targetDepth; depth++) {
+        BlockPos torchBase = floorByDepth[depth];
+        if (torchBase != null) {
+          addTorchTargets(torchBase, shaftWidth / 2);
         }
-      }
-      if (autoIlluminate && depth > 0) {
-        addTorchTargets(base, halfWidth);
       }
     }
     queue.addAll(
         orderShaftPositions(
             new java.util.LinkedHashSet<>(fallbackPositions),
-            floorOrigin,
+            origin,
             this.direction,
             this.shaftWidth,
             this.shaftHeight,
             this.targetDepth,
             0,
-            origin.getY() - floorY,
+            -ShapeGeometryUtils.minRightBiasedCenteredOffset(this.shaftHeight),
             0));
-    logQueueHeightSummary("fallback", floorY);
+    logQueueHeightSummary("fallback", origin.getY());
   }
 
   /**
@@ -301,11 +345,11 @@ public class ShaftanationAgent extends Agent {
     return false;
   }
 
-  private void logQueueHeightSummary(String source, int floorY) {
+  private void logQueueHeightSummary(String source, int originY) {
     if (queue.isEmpty()) {
       LogUtils.logDebug(
-          "Shaft queue summary player={} source={} originY={} floorY={} configuredHeight={} queueSize=0",
-          player.getScoreboardName(), source, origin.getY(), floorY, shaftHeight);
+          "Shaft queue summary player={} source={} originY={} configuredHeight={} queueSize=0",
+          player.getScoreboardName(), source, origin.getY(), shaftHeight);
       return;
     }
 
@@ -316,15 +360,14 @@ public class ShaftanationAgent extends Agent {
       int y = target.pos().getY();
       minY = Math.min(minY, y);
       maxY = Math.max(maxY, y);
-      localHeights.add(y - floorY);
+      localHeights.add(y - originY);
     }
 
     LogUtils.logDebug(
-        "Shaft queue summary player={} source={} originY={} floorY={} configuredHeight={} minY={} maxY={} uniqueY={} localHeights={} queueSize={}",
+        "Shaft queue summary player={} source={} originY={} configuredHeight={} minY={} maxY={} uniqueY={} localHeights={} queueSize={}",
         player.getScoreboardName(),
         source,
         origin.getY(),
-        floorY,
         shaftHeight,
         minY,
         maxY,
@@ -338,7 +381,7 @@ public class ShaftanationAgent extends Agent {
 
   private static List<ShaftTarget> orderShaftPositions(
       Set<BlockPos> positions,
-      BlockPos floorOrigin,
+      BlockPos origin,
       Direction forward,
       int width,
       int height,
@@ -355,12 +398,12 @@ public class ShaftanationAgent extends Agent {
 
     Map<BlockPos, ShaftLocal> localByPos = new HashMap<>(positions.size());
     for (BlockPos pos : positions) {
-      int relX = pos.getX() - floorOrigin.getX();
-      int relY = pos.getY() - floorOrigin.getY();
-      int relZ = pos.getZ() - floorOrigin.getZ();
+      int relX = pos.getX() - origin.getX();
+      int relY = pos.getY() - origin.getY();
+      int relZ = pos.getZ() - origin.getZ();
       int localDepth = relX * shaftForward.getStepX() + relZ * shaftForward.getStepZ();
       int localWidth = relX * shaftRight.getStepX() + relZ * shaftRight.getStepZ();
-      int localHeight = normalizedLayerHeight(relY, localDepth, layerRisePerDepth);
+      int localHeight = normalizedLayerHeight(relY, localDepth, layerRisePerDepth, height);
       localByPos.put(pos, new ShaftLocal(localDepth, localWidth, localHeight));
     }
 
@@ -388,12 +431,10 @@ public class ShaftanationAgent extends Agent {
     return ordered;
   }
 
-  private static int normalizedLayerHeight(int relY, int localDepth, int layerRisePerDepth) {
+  private static int normalizedLayerHeight(int relY, int localDepth, int layerRisePerDepth, int height) {
     int baseLayerY = layerRisePerDepth * localDepth;
-    if (layerRisePerDepth < 0) {
-      return baseLayerY - relY;
-    }
-    return relY - baseLayerY;
+    int heightOffset = layerRisePerDepth < 0 ? baseLayerY - relY : relY - baseLayerY;
+    return heightOffset - ShapeGeometryUtils.minRightBiasedCenteredOffset(height);
   }
 
   private static int staircaseLayerRisePerDepth(String shapeId) {
@@ -406,7 +447,7 @@ public class ShaftanationAgent extends Agent {
     return 0;
   }
 
-  private static BlockPos[] collectDepthFloorBases(Set<BlockPos> positions, BlockPos floorOrigin, Direction forward,
+  private static BlockPos[] collectDepthFloorBases(Set<BlockPos> positions, BlockPos origin, Direction forward,
       int maxDepth) {
     BlockPos[] floors = new BlockPos[Math.max(0, maxDepth)];
     if (positions == null || positions.isEmpty() || maxDepth <= 0) {
@@ -418,8 +459,8 @@ public class ShaftanationAgent extends Agent {
     Arrays.fill(minYByDepth, Integer.MAX_VALUE);
 
     for (BlockPos pos : positions) {
-      int relX = pos.getX() - floorOrigin.getX();
-      int relZ = pos.getZ() - floorOrigin.getZ();
+      int relX = pos.getX() - origin.getX();
+      int relZ = pos.getZ() - origin.getZ();
       int depth = relX * shaftForward.getStepX() + relZ * shaftForward.getStepZ();
       if (depth < 0 || depth >= maxDepth) {
         continue;
@@ -433,7 +474,7 @@ public class ShaftanationAgent extends Agent {
       if (minYByDepth[depth] == Integer.MAX_VALUE) {
         continue;
       }
-      BlockPos depthBase = floorOrigin.relative(shaftForward, depth);
+      BlockPos depthBase = origin.relative(shaftForward, depth);
       floors[depth] = new BlockPos(depthBase.getX(), minYByDepth[depth], depthBase.getZ());
     }
 
@@ -446,24 +487,6 @@ public class ShaftanationAgent extends Agent {
     }
     LinkedHashSet<BlockPos> filtered = new LinkedHashSet<>(positions);
     filtered.remove(origin);
-    return filtered;
-  }
-
-  private static Set<BlockPos> clampStraightShaftHeight(Set<BlockPos> positions, int floorY, int shaftHeight) {
-    if (positions == null || positions.isEmpty()) {
-      return positions;
-    }
-
-    int clampedHeight = Math.max(1, shaftHeight);
-    int minY = floorY;
-    int maxY = floorY + clampedHeight - 1;
-    LinkedHashSet<BlockPos> filtered = new LinkedHashSet<>(positions.size());
-    for (BlockPos pos : positions) {
-      int y = pos.getY();
-      if (y >= minY && y <= maxY) {
-        filtered.add(pos);
-      }
-    }
     return filtered;
   }
 
@@ -559,7 +582,8 @@ public class ShaftanationAgent extends Agent {
       }
 
       if (target.depth() != activeShaftLayer) {
-        if (activeShaftLayer != Integer.MIN_VALUE && !activeShaftLayerHasNonAir) {
+        if (activeShaftLayer != Integer.MIN_VALUE
+            && ShaftGeometry.shouldStopAfterEmptyLayer(activeShaftLayer, activeShaftLayerHasNonAir)) {
           shaftEmptyLayerAborted = true;
           queue.clear();
           break;
@@ -707,7 +731,7 @@ public class ShaftanationAgent extends Agent {
    * Decide whether a torch job should place now, wait, or be discarded.
    */
   private TorchPlacementDecision evaluateTorchPlacement(TorchJob torchJob) {
-    if (!autoIlluminate) {
+    if (!autoIlluminate || !illuminationEnabled.getAsBoolean()) {
       return TorchPlacementDecision.DISCARD;
     }
     if (config.torchPlacement() == null) {

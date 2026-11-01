@@ -41,7 +41,7 @@ Cultivation focuses on automatic tilling with hydration-driven farming checks so
 
 ### Excavation
 
-Excavation breaks matching blocks in a configurable volume with per-tick processing limits, block-variant handling, and list filtering logic. Its Shapeless shape follows connected matching blocks inside the selected bounds, with the block face—not your viewing angle—setting the processing orientation. UP/DOWN hits use a steady world-axis layout. Full Ellipsoid can grow from a one-block-wide or one-block-high starting tip rather than giving up after the trigger block. Excavation supports hold/toggle style usage and cooperates with other systems like Illumination and Veination when those shared options are enabled.
+Excavation breaks matching blocks in a configurable volume with per-tick processing limits, block-variant handling, and list filtering logic. Its Shapeless shape follows connected matching blocks inside the selected bounds, with the block face—not your viewing angle—setting the processing orientation. UP/DOWN hits use a steady world-axis layout. Full Ellipsoid can grow from a one-block-wide or one-block-high starting tip rather than giving up after the trigger block. Excavation supports hold/toggle style usage and cooperates with other systems like Illumination and Veination when those shared options are enabled. Separate jobs can run at once up to the configured per-player agent limit; they are scheduled on the server thread rather than risking off-thread world edits.
 
 ### Pathanation
 
@@ -49,15 +49,15 @@ Pathanation converts grass/dirt routing into quick path creation with configurab
 
 ### Illumination
 
-Illumination monitors local light and places torches when your threshold is crossed. You keep mining, it handles the "surprise creeper corner" prevention program.
+Illumination monitors local light and places torches when your threshold is crossed. You keep mining, it handles the "surprise creeper corner" prevention program. Manual placement, area scans, and automatic lights requested by other features all require Illumination to be enabled; disabling it also stops queued lighting work.
 
 ### Lumbination
 
-Lumbination traverses trunk and leaf space to identify the full tree and remove it according to your policy settings. You can control leaf handling, durability behavior, and sapling replanting so it matches your preferred balance between speed and sustainability.
+Lumbination traverses trunk and leaf space to identify the full tree and remove it according to your policy settings. Grounded trunk bases are checked using the matching sapling's (or nether fungus's) plantability, so a connected neighboring tree is not treated as part of the original trunk. Warped trees also include their Shroomlight blocks. You can control leaf handling, durability behavior, and sapling replanting so it matches your preferred balance between speed and sustainability.
 
 ### Shaftanation
 
-Shaftanation digs straight mining corridors using configurable width, height, depth, and per-tick pace. You choose the shaft shape budget, it performs the repetitive labor. In singleplayer, changing its Enabled setting in the config screen updates the current session immediately; in multiplayer the server remains authoritative.
+Shaftanation digs straight mining corridors using configurable width, height, depth, and per-tick pace. The originating block sits at the center of the corridor's width-and-height cross-section, and depth extends forward from it. Even dimensions cannot be perfectly symmetric around one block, so the extra width goes to the right of travel and the extra height goes above the origin. The player's feet no longer shift the shaft away from the target. Automatic shaft torches also stop when Illumination is disabled. You choose the shaft shape budget, it performs the repetitive labor. In singleplayer, changing its Enabled setting in the config screen updates the current session immediately; in multiplayer the server remains authoritative.
 
 ### Substitution
 
@@ -69,7 +69,7 @@ Veination expands ore mining into full vein extraction with distance limits and 
 
 ### Ventilation
 
-Ventilation creates vertical access shafts with configurable dimensions and throughput. Optional ladder placement helps turn that shaft into an actually usable route instead of a stylish pit. When configured to illuminate automatically, its bottom torch uses Illumination's light-level threshold, so a well-lit shaft does not get an unnecessary torch.
+Ventilation creates a vertical access shaft when you hold the shared Shaftanation/Ventilation key and mine a block's top or bottom face. Enable Ventilation for this vertical action; horizontal faces use Shaftanation and require Shaftanation to be enabled. The shaft is centered on the clicked target: its first cross-section starts at the originating block's Y level, `width` controls horizontal X, `depth` controls horizontal Z, and `height` controls the vertical run. Optional ladder placement gives the shaft one ladder run instead of carpeting every wall. When configured to illuminate automatically, its bottom torch uses Illumination's light-level threshold, so a well-lit shaft does not get an unnecessary torch.
 
 ### Tool Preservation
 
@@ -153,6 +153,8 @@ admin credentials wearing a funny hat.
 Effective per-feature worker budget is `min(common.max_blocks_per_tick, <feature>.processes_per_tick)` and cadence is driven by `common.ticks_per_block`.
 
 Every block-affecting feature (Cropination, Cultivation, Excavation, Illumination, Lumbination, Pathanation, Shaftanation, Veination, Ventilation) also owns its own agent-scheduling pair: `<feature>.max_active_agents` (int, default `4`, range 1 to 256) caps concurrent agent instances per player, and `<feature>.enforce_agent_limit` (boolean, default `true`) controls whether that cap is applied — disabling it allows an unlimited number of concurrent agents for that feature. Both are editable from that feature's own settings screen under its `Scheduling` section. Captivation and Substitution don't affect blocks, so they don't expose these controls.
+
+Block-break processors share a short five-server-tick cooldown per player. Once a trigger is accepted, a later eligible block break can queue another independent job after the cooldown; configured per-feature agent limits still apply. The cooldown is shared across Veination, Shaftanation, Ventilation, Excavation, and Lumbination, so rapid break events cannot flood every queue at once.
 
 Abort and player-state sync requests are bound to the authenticated connection, not a player ID supplied in the packet. Veination only moves item drops to a player's anchor when the item entity identifies that same player as its owner; unattributed drops are left alone.
 
@@ -251,7 +253,7 @@ Docs-only commits do not require in-game validation and can proceed after standa
 | shaftanation.enabled            | boolean | true    | -                                   | Enables or disables Shaftanation.                     |
 | shaftanation.depth              | int     | 16      | 1 to 256                            | Shaft length/depth.                                   |
 | shaftanation.processes_per_tick | int     | 10      | input: 1 to 512, effective: 1 to 64 | Processing throughput per tick.                       |
-| shaftanation.width              | int     | 1       | 1 to 7                              | Shaft width.                                          |
+| shaftanation.width              | int     | 1       | 1 to 7                              | Centered cross-section width.                          |
 | shaftanation.height             | int     | 2       | 1 to 5                              | Shaft height.                                         |
 | shaftanation.torch_placement    | enum    | FLOOR   | enum value                          | Torch placement mode (`FLOOR` and other enum values). |
 
@@ -287,9 +289,9 @@ Docs-only commits do not require in-game validation and can proceed after standa
 | Option                         | Type    | Default | Range                               | Description                                      |
 | ------------------------------ | ------- | ------- | ----------------------------------- | ------------------------------------------------ |
 | ventilation.enabled            | boolean | true    | -                                   | Enables or disables Ventilation.                 |
-| ventilation.width              | int     | 1       | 1 to 32                             | Vent width.                                      |
-| ventilation.height             | int     | 16      | 1 to 64                             | Vent height envelope.                            |
-| ventilation.depth              | int     | 1       | 1 to 64                             | Vent depth/length.                               |
+| ventilation.width              | int     | 1       | 1 to 32                             | Horizontal X width of the shaft cross-section.   |
+| ventilation.height             | int     | 16      | 1 to 64                             | Vertical run length of the shaft.                 |
+| ventilation.depth              | int     | 1       | 1 to 64                             | Horizontal Z depth of the shaft cross-section.    |
 | ventilation.processes_per_tick | int     | 8       | input: 1 to 512, effective: 1 to 64 | Processing throughput per tick.                  |
 | ventilation.place_ladders      | boolean | true    | -                                   | Places ladders during vent carving when enabled. |
 
@@ -320,8 +322,10 @@ Substitution includes an advanced `selectionRules` profile in runtime config def
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
 | Minecraft versions | `1.21.11`, `26.1.2`, `26.2`, and `26.3` nodes are maintained.                                          |
 | Loaders            | Fabric and NeoForge are both targets.                                                                  |
-| Build              | Current compile matrix and `chiseledBuild` pass for all eight nodes.                                |
-| Prior 26.3 issue   | A NeoForm rebuild previously failed upstream in `HolderSet`; the current local build passes.         |
+| Fabric dependency  | Fabric API is required for Fabric installations.                                                       |
+| Multiplayer        | Install the matching loader/version jar on both client and server for full feature behavior.           |
+| Build              | The repository compile matrix and `chiseledBuild` cover all eight nodes.                              |
+| Prior 26.3 issue   | A prior NeoForm rebuild failure originated upstream in `HolderSet`; local matrix validation covers the target. |
 
 ## Technical Documentation
 

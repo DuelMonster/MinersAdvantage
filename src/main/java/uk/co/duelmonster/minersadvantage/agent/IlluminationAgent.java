@@ -12,6 +12,7 @@ import uk.co.duelmonster.minersadvantage.common.Functions;
 import java.util.Collection;
 import java.util.LinkedList;
 import java.util.Queue;
+import java.util.function.BooleanSupplier;
 
 /**
  * Illumination worker that places torches through a queued area/radius while respecting light thresholds.
@@ -23,6 +24,7 @@ public class IlluminationAgent extends Agent {
   private int placed = 0;
   private final int ticksPerBlock;
   private final int maxBlocksPerTick;
+  private final BooleanSupplier illuminationEnabled;
 
   /**
    * Convenience constructor that delegates to default illumination config.
@@ -35,11 +37,24 @@ public class IlluminationAgent extends Agent {
    * Constructor variant that enqueues all block positions in an AABB area.
    */
   public IlluminationAgent(ServerPlayer player, AABB area, IlluminationConfig config, CommonConfig commonConfig) {
+    this(player, area, config, commonConfig, () -> config == null || config.enabled());
+  }
+
+  /**
+   * Constructor variant that rechecks feature availability while its queued work is running.
+   */
+  public IlluminationAgent(
+      ServerPlayer player,
+      AABB area,
+      IlluminationConfig config,
+      CommonConfig commonConfig,
+      BooleanSupplier illuminationEnabled) {
     super(player);
     this.origin = new BlockPos((int) area.minX, (int) area.minY, (int) area.minZ);
     this.config = config == null ? MAServerRootConfig.defaults().illumination() : config;
     this.ticksPerBlock = commonConfig == null ? 1 : Math.max(1, commonConfig.ticksPerBlock());
     this.maxBlocksPerTick = commonConfig == null ? 1 : Math.max(1, commonConfig.maxBlocksPerTick());
+    this.illuminationEnabled = illuminationEnabled == null ? this.config::enabled : illuminationEnabled;
 
     for (BlockPos pos : Functions.getAllPositionsInArea(area)) {
       queue.add(pos.immutable());
@@ -51,12 +66,25 @@ public class IlluminationAgent extends Agent {
    */
   public IlluminationAgent(ServerPlayer player, Collection<BlockPos> positions, IlluminationConfig config,
       CommonConfig commonConfig) {
+    this(player, positions, config, commonConfig, () -> config == null || config.enabled());
+  }
+
+  /**
+   * Constructor variant that rechecks feature availability while its queued work is running.
+   */
+  public IlluminationAgent(
+      ServerPlayer player,
+      Collection<BlockPos> positions,
+      IlluminationConfig config,
+      CommonConfig commonConfig,
+      BooleanSupplier illuminationEnabled) {
     super(player);
     BlockPos first = (positions == null || positions.isEmpty()) ? player.blockPosition() : positions.iterator().next();
     this.origin = first.immutable();
     this.config = config == null ? MAServerRootConfig.defaults().illumination() : config;
     this.ticksPerBlock = commonConfig == null ? 1 : Math.max(1, commonConfig.ticksPerBlock());
     this.maxBlocksPerTick = commonConfig == null ? 1 : Math.max(1, commonConfig.maxBlocksPerTick());
+    this.illuminationEnabled = illuminationEnabled == null ? this.config::enabled : illuminationEnabled;
 
     if (positions != null) {
       for (BlockPos pos : positions) {
@@ -71,11 +99,24 @@ public class IlluminationAgent extends Agent {
    * Constructor variant that enqueues a configurable radius around origin.
    */
   public IlluminationAgent(ServerPlayer player, BlockPos origin, IlluminationConfig config, CommonConfig commonConfig) {
+    this(player, origin, config, commonConfig, () -> config == null || config.enabled());
+  }
+
+  /**
+   * Constructor variant that rechecks feature availability while its queued work is running.
+   */
+  public IlluminationAgent(
+      ServerPlayer player,
+      BlockPos origin,
+      IlluminationConfig config,
+      CommonConfig commonConfig,
+      BooleanSupplier illuminationEnabled) {
     super(player);
     this.origin = origin;
     this.config = config == null ? MAServerRootConfig.defaults().illumination() : config;
     this.ticksPerBlock = commonConfig == null ? 1 : Math.max(1, commonConfig.ticksPerBlock());
     this.maxBlocksPerTick = commonConfig == null ? 1 : Math.max(1, commonConfig.maxBlocksPerTick());
+    this.illuminationEnabled = illuminationEnabled == null ? this.config::enabled : illuminationEnabled;
 
     int horizontal = Math.max(0, this.config.radiusHorizontal());
     int vertical = Math.max(0, this.config.radiusVertical());
@@ -99,6 +140,10 @@ public class IlluminationAgent extends Agent {
    * t ic k exists so this path stays predictable and easier to debug when things get weird.
    */
   public boolean tick() {
+    if (!this.config.enabled() || !illuminationEnabled.getAsBoolean()) {
+      return finish("illumination disabled");
+    }
+
     if (!shouldProcessThisTick(ticksPerBlock)) {
       return false;
     }

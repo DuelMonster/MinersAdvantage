@@ -12,7 +12,6 @@ import uk.co.duelmonster.minersadvantage.common.config.SyncedClientConfig;
 import uk.co.duelmonster.minersadvantage.common.feature.FeatureId;
 import uk.co.duelmonster.minersadvantage.common.log.LogUtils;
 import uk.co.duelmonster.minersadvantage.common.shape.builtin.excavation.ExcavationFaceGeometry;
-import uk.co.duelmonster.minersadvantage.common.shape.builtin.shaft.ShaftFloorGeometry;
 import uk.co.duelmonster.minersadvantage.common.shape.builtin.shaft.ShaftShapeProcessor;
 
 /**
@@ -30,8 +29,7 @@ public final class MAShapePrecomputeCache {
       int height,
       int depth,
       Direction hitFace,
-      Direction playerFacing,
-      int floorOffset) {
+      Direction playerFacing) {
   }
 
   private record EnvelopeKey(
@@ -159,17 +157,14 @@ public final class MAShapePrecomputeCache {
 
       for (Direction hitFace : Direction.values()) {
         for (Direction playerFacing : EnumSet.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
-          for (int floorOffset : floorOffsetsFor(shape.id(), height)) {
-            CacheKey key = new CacheKey(
-                shape.id(),
-                Math.max(1, width),
-                Math.max(1, height),
-                Math.max(1, depth),
-                hitFace,
-                playerFacing,
-                floorOffset);
-            PRECOMPUTED_OFFSETS.computeIfAbsent(key, unused -> precomputeOffsets(shape, key));
-          }
+          CacheKey key = new CacheKey(
+              shape.id(),
+              Math.max(1, width),
+              Math.max(1, height),
+              Math.max(1, depth),
+              hitFace,
+              playerFacing);
+          PRECOMPUTED_OFFSETS.computeIfAbsent(key, unused -> precomputeOffsets(shape, key));
         }
       }
     }
@@ -198,11 +193,9 @@ public final class MAShapePrecomputeCache {
       return Collections.unmodifiableSet(
           ShaftShapeProcessor.computeAtOrigin(
               key.hitFace(),
-              key.playerFacing(),
               key.width(),
               key.height(),
-              key.depth(),
-              key.floorOffset()));
+              key.depth()));
     }
 
     MAShapeContext context = new MAShapeContext(
@@ -220,38 +213,17 @@ public final class MAShapePrecomputeCache {
   }
 
   private static CacheKey keyFor(String shapeId, MAShapeContext context) {
-    int floorOffset = 0;
-    if (MAShapeIds.SHAFTANATION_SHAFT.equals(shapeId) && context.player() != null) {
-      floorOffset = ShaftFloorGeometry.resolveFloorOffset(
-          context.origin().getY(),
-          context.player().blockPosition().getY(),
-          context.height());
-    }
     return new CacheKey(
         shapeId,
         context.width(),
         context.height(),
         context.depth(),
         context.hitFace(),
-        context.playerFacing(),
-        floorOffset);
+        context.playerFacing());
   }
 
   private static boolean isCacheable(String shapeId) {
     return !NON_CACHEABLE_IDS.contains(shapeId);
   }
 
-  private static Set<Integer> floorOffsetsFor(String shapeId, int height) {
-    if (!MAShapeIds.SHAFTANATION_SHAFT.equals(shapeId)) {
-      return Set.of(0);
-    }
-
-    int normalizedHeight = Math.max(1, height);
-    HashSet<Integer> offsets = new HashSet<>();
-    offsets.add(0);
-    for (int offset = -(normalizedHeight - 1); offset <= 0; offset++) {
-      offsets.add(offset);
-    }
-    return offsets;
-  }
 }

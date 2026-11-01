@@ -1,3 +1,11 @@
+## 2.31.0
+
+- Make Ventilation width and depth carve a centered shaft cross-section starting at the originating block's Y level, align its preview with the carved volume, honor each feature's enabled setting independently, and add a brief cooldown to prevent rapid repeat shaft/vent triggers.
+- Center Shaftanation's full width-and-height cross-section on the originating block, remove player-feet floor snapping, and keep preview and excavation geometry aligned.
+- Apply a shared five-tick per-player cooldown to all block-break processors while allowing independent jobs to run concurrently within each feature's configured agent limit.
+- Stop direct and automatic Illumination work whenever its feature or server enable setting is disabled, including queued jobs and Shaftanation's own torch placement.
+- Keep Lumbination within the original sapling-grounded trunk when connected trees touch, and harvest Shroomlight as part of warped trees.
+
 ## 2.30.0
 
 - Add default-on Tool Preservation to keep MinersAdvantage harvesting from using tools at or below a configurable durability reserve, without changing vanilla mining.

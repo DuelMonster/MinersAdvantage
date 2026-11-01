@@ -127,6 +127,42 @@ class ClientInputServiceTest {
     }
 
     @Test
+    void allowsSharedShaftVentHoldWhenOnlyVentilationIsEnabled() {
+        ClientInputService service = new ClientInputService();
+        ClientInputService.ClientInputState ventilationOnly = new ClientInputService.ClientInputState(
+            java.util.Map.of(FeatureId.SHAFTANATION, false, FeatureId.VENTILATION, true),
+            false,
+            false);
+
+        ClientInputService.ClientInputResult result = service.process(
+            ventilationOnly,
+            Set.of(ClientAction.SHAFT_VENT_TOGGLE),
+            false);
+
+        assertTrue(result.state().shaftVentToggled());
+    }
+
+    @Test
+    void keepsSharedShaftVentHoldWhenShaftanationIsDisabledButVentilationRemainsEnabled() {
+        ClientInputService service = new ClientInputService();
+        MAServerRootConfig enabled = MAServerRootConfig.defaults();
+        MAServerRootConfig shaftanationDisabled = enabled.withFeatureEnabled(FeatureId.SHAFTANATION, false);
+        ClientInputService.ClientInputState state = new ClientInputService.ClientInputState(
+            java.util.Map.of(FeatureId.SHAFTANATION, true, FeatureId.VENTILATION, true),
+            false,
+            true);
+
+        ClientInputService.FeatureConfigResult result = service.synchronizeFeatureSettings(
+            state,
+            enabled,
+            shaftanationDisabled);
+
+        assertTrue(result.state().shaftVentToggled());
+        assertFalse(result.state().featureEnabled().get(FeatureId.SHAFTANATION));
+        assertTrue(result.state().featureEnabled().get(FeatureId.VENTILATION));
+    }
+
+    @Test
     void appliesGuiFeatureEnablementToCurrentPlayerState() {
         ClientInputService service = new ClientInputService();
         MAServerRootConfig disabled = MAServerRootConfig.defaults()
@@ -148,12 +184,17 @@ class ClientInputServiceTest {
     }
 
     @Test
-    void disablingShaftFromConfigClearsItsActiveHoldWithoutChangingOtherFeaturePreferences() {
+    void disablingBothShaftAndVentilationFromConfigClearsTheirSharedHold() {
         ClientInputService service = new ClientInputService();
         MAServerRootConfig enabled = MAServerRootConfig.defaults();
-        MAServerRootConfig disabled = enabled.withFeatureEnabled(FeatureId.SHAFTANATION, false);
+        MAServerRootConfig disabled = enabled
+            .withFeatureEnabled(FeatureId.SHAFTANATION, false)
+            .withFeatureEnabled(FeatureId.VENTILATION, false);
         ClientInputService.ClientInputState state = new ClientInputService.ClientInputState(
-            java.util.Map.of(FeatureId.SHAFTANATION, true, FeatureId.EXCAVATION, false),
+            java.util.Map.of(
+                FeatureId.SHAFTANATION, true,
+                FeatureId.VENTILATION, true,
+                FeatureId.EXCAVATION, false),
             false,
             true);
 
@@ -165,8 +206,8 @@ class ClientInputServiceTest {
         assertFalse(result.state().featureEnabled().get(FeatureId.SHAFTANATION));
         assertFalse(result.state().shaftVentToggled());
         assertFalse(result.state().featureEnabled().get(FeatureId.EXCAVATION));
-        assertEquals(1, result.togglePackets().size());
-        assertFalse(result.togglePackets().getFirst().enabled());
+        assertEquals(2, result.togglePackets().size());
+        assertTrue(result.togglePackets().stream().allMatch(packet -> !packet.enabled()));
     }
 
     @Test

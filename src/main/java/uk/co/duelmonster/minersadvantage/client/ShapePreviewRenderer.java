@@ -42,8 +42,10 @@ import uk.co.duelmonster.minersadvantage.common.config.ClientConfig;
 import uk.co.duelmonster.minersadvantage.common.config.MAConfig_Base;
 import uk.co.duelmonster.minersadvantage.common.config.MAServerRootConfig;
 import uk.co.duelmonster.minersadvantage.common.feature.FeatureId;
+import uk.co.duelmonster.minersadvantage.common.feature.mining.VentilationGeometry;
 import uk.co.duelmonster.minersadvantage.common.log.LogUtils;
 import uk.co.duelmonster.minersadvantage.common.services.input.ClientInputService.ClientInputState;
+import uk.co.duelmonster.minersadvantage.common.services.input.ShaftVentRouting;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeBootstrap;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeContext;
 import uk.co.duelmonster.minersadvantage.common.shape.api.MAShapeDefinition;
@@ -71,10 +73,12 @@ public final class ShapePreviewRenderer {
       FeatureId.VENTILATION,
       context -> {
         Set<BlockPos> positions = new LinkedHashSet<>();
-        int ventDepth = Math.max(1, context.height());
-        Direction ventDirection = context.hitFace() == Direction.UP ? Direction.DOWN : Direction.UP;
-        for (int depth = 0; depth < ventDepth; depth++) {
-          positions.add(context.origin().relative(ventDirection, depth).immutable());
+        for (VentilationGeometry.Target target : VentilationGeometry.targets(
+            context.hitFace() == Direction.DOWN,
+            context.width(),
+            context.height(),
+            context.depth())) {
+          positions.add(context.origin().offset(target.xOffset(), target.yOffset(), target.zOffset()).immutable());
         }
         return positions;
       });
@@ -338,21 +342,27 @@ public final class ShapePreviewRenderer {
     boolean excavationPreview = excavationKeyHeld
         && state.excavationToggled()
         && state.featureEnabled().getOrDefault(FeatureId.EXCAVATION, false);
+    Direction hitFace = blockHit.getDirection();
+    boolean shaftanationEnabled = state.featureEnabled().getOrDefault(FeatureId.SHAFTANATION, false);
+    boolean ventilationEnabled = state.featureEnabled().getOrDefault(FeatureId.VENTILATION, false);
+    boolean verticalHitFace = hitFace.getAxis().isVertical();
     boolean shaftVentPreview = shaftVentKeyHeld
         && state.shaftVentToggled()
-        && state.featureEnabled().getOrDefault(FeatureId.SHAFTANATION, false);
-    boolean shaftPreview = shaftVentPreview && blockHit.getDirection().getAxis().isHorizontal();
-    boolean ventilationPreview = shaftVentPreview && blockHit.getDirection().getAxis().isVertical();
+        && ShaftVentRouting.isEnabledForHitFace(verticalHitFace, shaftanationEnabled, ventilationEnabled);
+    FeatureId targetFeature = ShaftVentRouting.featureForHitFace(verticalHitFace);
+    boolean shaftPreview = shaftVentPreview && targetFeature == FeatureId.SHAFTANATION;
+    boolean ventilationPreview = shaftVentPreview && targetFeature == FeatureId.VENTILATION;
 
     if (!excavationPreview && !shaftPreview && !ventilationPreview) {
       logRateLimitedSkip("inactive-preview", lastInactivePreviewLogNanos, frameStartNanos,
-          "Preview inactive held[excavation={},shaftVent={}] toggled[excavation={},shaftVent={}] featureEnabled[excavation={},shaftanation={}] hitFace={}",
+          "Preview inactive held[excavation={},shaftVent={}] toggled[excavation={},shaftVent={}] featureEnabled[excavation={},shaftanation={},ventilation={}] hitFace={}",
           excavationKeyHeld,
           shaftVentKeyHeld,
           state.excavationToggled(),
           state.shaftVentToggled(),
           state.featureEnabled().getOrDefault(FeatureId.EXCAVATION, false),
           state.featureEnabled().getOrDefault(FeatureId.SHAFTANATION, false),
+          state.featureEnabled().getOrDefault(FeatureId.VENTILATION, false),
           blockHit.getDirection());
       lastInactivePreviewLogNanos = frameStartNanos;
       return;
@@ -363,7 +373,6 @@ public final class ShapePreviewRenderer {
     var syncedConfig = MAConfig_Base.getGlobalConfig();
     int renderFrameIndex = ++previewRenderFrameCounter;
     BlockPos origin = blockHit.getBlockPos();
-    Direction hitFace = blockHit.getDirection();
     Direction playerFacing = player.getDirection();
 
     if (shouldLogAtInterval(lastActivePreviewLogNanos, frameStartNanos, DIAGNOSTIC_ACTIVE_LOG_INTERVAL_NANOS)) {
@@ -455,7 +464,9 @@ public final class ShapePreviewRenderer {
 
     if (ventilationPreview) {
       var ventilation = syncedConfig.ventilation();
-      int ventDepth = Math.max(1, ventilation.height());
+      int ventHeight = Math.max(1, ventilation.height());
+      int ventWidth = Math.max(1, ventilation.width());
+      int ventDepth = Math.max(1, ventilation.depth());
       MAShapeContext context = new MAShapeContext(
           minecraft.level,
           player,
@@ -463,15 +474,15 @@ public final class ShapePreviewRenderer {
           minecraft.level.getBlockState(origin),
           hitFace,
           playerFacing,
-          1,
-          ventDepth,
-          1);
+          ventWidth,
+          ventHeight,
+          ventDepth);
       renderOutline(
           FeatureId.VENTILATION,
           "minersadvantage:ventilation",
           origin,
           0,
-          new MAShapeDimensions.Dimensions(1, ventDepth, 1),
+          new MAShapeDimensions.Dimensions(ventWidth, ventHeight, ventDepth),
           hitFace,
           playerFacing,
           () -> MAShapePrecomputeCache.compute(VENTILATION_PREVIEW_SHAPE, context),

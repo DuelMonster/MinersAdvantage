@@ -21,10 +21,12 @@ import uk.co.duelmonster.minersadvantage.common.registry.RegistryPredicates;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 
@@ -33,8 +35,15 @@ import java.util.Set;
  * It tries to stay efficient, deterministic, and slightly less chaotic than freehand tree demolition.
  */
 public class LumbinationAgent extends Agent {
+  private record TreeTraversal(BlockPos pos, int distance, boolean originalTree) {
+  }
+
+  private record TrunkDistance(int distance, boolean originalTree) {
+  }
+
   private final BlockPos origin;
   private final BlockState originState;
+  private final boolean warpedTree;
   private final LumbinationConfig config;
   private final int maxTrunkRange;
   private final int maxLeafRange;
@@ -43,6 +52,7 @@ public class LumbinationAgent extends Agent {
   private final Set<BlockPos> visitedLogs = new HashSet<>();
   private final Set<BlockPos> visitedLeaves = new HashSet<>();
   private final Set<BlockPos> harvestedLogs = new HashSet<>();
+  private Set<BlockPos> allowedTreeComponents = Set.of();
   private final Set<BlockPos> queuedLogs = new HashSet<>();
   private final Set<BlockPos> queuedLeaves = new HashSet<>();
   private final Set<String> configuredLogs;
@@ -99,6 +109,7 @@ public class LumbinationAgent extends Agent {
     super(player, commonConfig == null ? new CommonConfig() : commonConfig);
     this.origin = origin;
     this.originState = originState == null ? Blocks.AIR.defaultBlockState() : originState;
+    this.warpedTree = isWarpedTreeLogId(blockId(this.originState));
     this.config = config == null ? MAServerRootConfig.defaults().lumbination() : config;
     this.maxTrunkRange = Math.max(0, this.config.maxTrunkRange());
     this.maxLeafRange = Math.max(0, this.config.maxLeafRange());
@@ -192,18 +203,24 @@ public class LumbinationAgent extends Agent {
         continue;
       }
 
-      if (!logsPhaseComplete && matchesLog(state)) {
+      if (!logsPhaseComplete && !pos.equals(origin) && !allowedTreeComponents.contains(pos)) {
+        continue;
+      }
+
+      if (!logsPhaseComplete && matchesTreeComponent(state)) {
         if (!withinRange(pos, maxTrunkRange, config.chopTreeBelow())) {
           continue;
         }
 
-        // Harvest trunk, track bounds, then expand BFS frontier.
-        collectSaplingDrops(state, pos);
-        updateTrunkBounds(pos);
-        harvestedLogs.add(pos.immutable());
+        boolean trunkLog = matchesLog(state);
+        if (trunkLog) {
+          collectSaplingDrops(state, pos);
+          updateTrunkBounds(pos);
+          harvestedLogs.add(pos.immutable());
+        }
         BreakOutcome breakOutcome = breakBlockWithTool(pos, ItemStack.EMPTY);
         if (breakOutcome.broken()) {
-          harvestedLog = true;
+          harvestedLog |= trunkLog;
           count++;
           enqueueNeighbors(pos, false);
         }
@@ -345,7 +362,10 @@ public class LumbinationAgent extends Agent {
   }
 
   private void enqueueLogCandidate(BlockPos candidate) {
-    if (candidate == null || visitedLogs.contains(candidate) || queuedLogs.contains(candidate)) {
+    if (candidate == null
+        || (!candidate.equals(origin) && !allowedTreeComponents.contains(candidate))
+        || visitedLogs.contains(candidate)
+        || queuedLogs.contains(candidate)) {
       return;
     }
     queue.add(candidate);
@@ -445,6 +465,14 @@ public class LumbinationAgent extends Agent {
     return isHarvestableLogId(blockId);
   }
 
+  private boolean matchesTreeComponent(BlockState state) {
+    if (state == null) {
+      return false;
+    }
+    return matchesLog(state)
+        || (warpedTree && isWarpedShroomlightId(blockId(state)));
+  }
+
   /**
    * Determine whether candidate block is an allowed leaf/canopy block for this tree run.
    */
@@ -479,14 +507,18 @@ public class LumbinationAgent extends Agent {
    * Locate a representative leaf block near/above origin to lock canopy family matching.
    */
   private boolean findOriginLeaf() {
-    Set<BlockPos> originLogs = collectConnectedLogs(origin.immutable());
-    if (originLogs.isEmpty()) {
+    Set<BlockPos> connectedComponents = collectConnectedLogs(origin.immutable());
+    if (connectedComponents.isEmpty()) {
+      return false;
+    }
+    allowedTreeComponents = isolateOriginalTree(connectedComponents);
+    if (allowedTreeComponents.isEmpty()) {
       return false;
     }
 
     Block block = null;
     long bestDistance = Long.MAX_VALUE;
-    for (BlockPos logPos : originLogs) {
+    for (BlockPos logPos : allowedTreeComponents) {
       for (BlockPos candidate : Functions.connectedNeighbors(logPos)) {
         BlockState candidateState = world.getBlockState(candidate);
         if (config.ignorePlayerPlacedLeaves()
@@ -499,7 +531,7 @@ public class LumbinationAgent extends Agent {
           continue;
         }
 
-        long distance = nearestDistanceSquared(candidate, originLogs);
+        long distance = nearestDistanceSquared(candidate, allowedTreeComponents);
         if (distance < bestDistance) {
           bestDistance = distance;
           block = candidateState.getBlock();
@@ -538,7 +570,7 @@ public class LumbinationAgent extends Agent {
       boolean isBrokenOriginSeed = logPos.equals(origin)
           && state.getBlock() == Blocks.AIR
           && matchesLog(originState);
-      if (!matchesLog(state) && !isBrokenOriginSeed) {
+      if (!matchesTreeComponent(state) && !isBrokenOriginSeed) {
         continue;
       }
 
@@ -548,13 +580,193 @@ public class LumbinationAgent extends Agent {
 
       for (BlockPos candidate : Functions.connectedNeighbors(logPos)) {
         BlockState candidateState = world.getBlockState(candidate);
-        if (matchesLog(candidateState)) {
+        if (matchesTreeComponent(candidateState)) {
           pendingLogs.add(candidate.immutable());
         }
       }
     }
 
     return connectedLogs;
+  }
+
+  /**
+   * Split connected tree networks at separately plantable trunks before neighboring trees get drafted into the job.
+   */
+  private Set<BlockPos> isolateOriginalTree(Set<BlockPos> connectedComponents) {
+    Set<BlockPos> groundedBases = findGroundedTrunkBases(connectedComponents);
+    if (groundedBases.isEmpty()) {
+      return connectedComponents;
+    }
+
+    BlockPos originalBase = findOriginTrunkBase(connectedComponents, groundedBases);
+    if (originalBase == null) {
+      originalBase = groundedBases.stream()
+          .min(Comparator.comparingLong((BlockPos pos) -> nearestDistanceSquared(pos, List.of(origin)))
+              .thenComparingInt(BlockPos::getY)
+              .thenComparingInt(BlockPos::getX)
+              .thenComparingInt(BlockPos::getZ))
+          .orElse(null);
+    }
+    if (originalBase == null) {
+      return connectedComponents;
+    }
+
+    Set<BlockPos> originalBaseFootprint = findOriginalBaseFootprint(originalBase, groundedBases);
+    Set<BlockPos> otherTreeBases = new HashSet<>(groundedBases);
+    otherTreeBases.removeAll(originalBaseFootprint);
+    if (otherTreeBases.isEmpty()) {
+      return connectedComponents;
+    }
+
+    Map<BlockPos, TrunkDistance> ownership = assignTreeOwnership(
+        connectedComponents,
+        originalBaseFootprint,
+        otherTreeBases);
+    Set<BlockPos> originalTree = new HashSet<>();
+    for (BlockPos pos : connectedComponents) {
+      TrunkDistance distance = ownership.get(pos);
+      if (distance != null && distance.originalTree()) {
+        originalTree.add(pos);
+      }
+    }
+    return originalTree;
+  }
+
+  /**
+   * Count a base only when its matching tree starter can survive there; nearby dirt alone is not a botanical credential.
+   */
+  private Set<BlockPos> findGroundedTrunkBases(Set<BlockPos> connectedComponents) {
+    Block plantBlock = findTreeBasePlantBlock();
+    if (plantBlock == Blocks.AIR) {
+      return Set.of();
+    }
+
+    BlockState plantState = plantBlock.defaultBlockState();
+    Set<BlockPos> groundedBases = new HashSet<>();
+    for (BlockPos pos : connectedComponents) {
+      if (matchesLog(world.getBlockState(pos))
+          && !matchesLog(world.getBlockState(pos.below()))
+          && plantState.canSurvive(world, pos)) {
+        groundedBases.add(pos.immutable());
+      }
+    }
+
+    if (matchesLog(originState)
+        && world.getBlockState(origin).isAir()
+        && plantState.canSurvive(world, origin)) {
+      groundedBases.add(origin.immutable());
+    }
+    return groundedBases;
+  }
+
+  private BlockPos findOriginTrunkBase(Set<BlockPos> connectedComponents, Set<BlockPos> groundedBases) {
+    if (!matchesLog(originState)) {
+      return null;
+    }
+
+    BlockPos cursor = origin.immutable();
+    if (!matchesLog(world.getBlockState(cursor))) {
+      cursor = cursor.below();
+    }
+    while (connectedComponents.contains(cursor) && matchesLog(world.getBlockState(cursor))) {
+      cursor = cursor.below();
+    }
+    BlockPos candidate = cursor.above();
+    return groundedBases.contains(candidate) ? candidate : null;
+  }
+
+  private Set<BlockPos> findOriginalBaseFootprint(BlockPos anchor, Set<BlockPos> groundedBases) {
+    for (int xOffset = -1; xOffset <= 0; xOffset++) {
+      for (int zOffset = -1; zOffset <= 0; zOffset++) {
+        // Large-tree saplings need a 2x2 trunk; keep that supported footprint under one owner.
+        Set<BlockPos> footprint = Set.of(
+            new BlockPos(anchor.getX() + xOffset, anchor.getY(), anchor.getZ() + zOffset),
+            new BlockPos(anchor.getX() + xOffset + 1, anchor.getY(), anchor.getZ() + zOffset),
+            new BlockPos(anchor.getX() + xOffset, anchor.getY(), anchor.getZ() + zOffset + 1),
+            new BlockPos(anchor.getX() + xOffset + 1, anchor.getY(), anchor.getZ() + zOffset + 1));
+        if (groundedBases.containsAll(footprint)) {
+          return footprint;
+        }
+      }
+    }
+    return Set.of(anchor);
+  }
+
+  /**
+   * Give shared components to their nearest grounded trunk so neighboring trees cannot win custody just by touching.
+   */
+  private Map<BlockPos, TrunkDistance> assignTreeOwnership(
+      Set<BlockPos> connectedComponents,
+      Set<BlockPos> originalBases,
+      Set<BlockPos> otherTreeBases) {
+    Queue<TreeTraversal> frontier = new LinkedList<>();
+    Map<BlockPos, TrunkDistance> ownership = new HashMap<>();
+    for (BlockPos base : originalBases) {
+      frontier.add(new TreeTraversal(base, 0, true));
+    }
+    for (BlockPos base : otherTreeBases) {
+      frontier.add(new TreeTraversal(base, 0, false));
+    }
+
+    while (!frontier.isEmpty()) {
+      TreeTraversal current = frontier.poll();
+      TrunkDistance previous = ownership.get(current.pos());
+      if (previous != null) {
+        if (previous.distance() < current.distance()) {
+          continue;
+        }
+        if (previous.distance() == current.distance()) {
+          boolean currentWinsTie = current.originalTree()
+              && !previous.originalTree()
+              && belongsToOriginalTree(current.distance(), previous.distance());
+          if (!currentWinsTie) {
+            continue;
+          }
+        }
+      }
+      ownership.put(current.pos(), new TrunkDistance(current.distance(), current.originalTree()));
+
+      if (!connectedComponents.contains(current.pos()) && !originalBases.contains(current.pos())) {
+        continue;
+      }
+      for (BlockPos neighbor : Functions.connectedNeighbors(current.pos())) {
+        if (connectedComponents.contains(neighbor)) {
+          frontier.add(new TreeTraversal(neighbor, current.distance() + 1, current.originalTree()));
+        }
+      }
+    }
+    return ownership;
+  }
+
+  private Block findTreeBasePlantBlock() {
+    String originBlockId = blockId(originState);
+    int separator = originBlockId.indexOf(':');
+    if (separator <= 0 || separator >= originBlockId.length() - 1) {
+      return Blocks.AIR;
+    }
+
+    String namespace = originBlockId.substring(0, separator);
+    String path = originBlockId.substring(separator + 1);
+    String plantPath;
+    if (path.endsWith("_log") || path.endsWith("_wood")) {
+      plantPath = path.replace("_log", "_sapling").replace("_wood", "_sapling");
+    } else if (path.endsWith("_stem") || path.endsWith("_hyphae")) {
+      plantPath = path.replace("_stem", "_fungus").replace("_hyphae", "_fungus");
+    } else {
+      return Blocks.AIR;
+    }
+
+    String plantId = namespace + ":" + plantPath;
+    for (Block block : BuiltInRegistries.BLOCK) {
+      if (plantId.equals(BuiltInRegistries.BLOCK.getKey(block).toString())) {
+        return block;
+      }
+    }
+    return Blocks.AIR;
+  }
+
+  private static String blockId(BlockState state) {
+    return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().toLowerCase(Locale.ROOT);
   }
 
   /**
@@ -576,6 +788,18 @@ public class LumbinationAgent extends Agent {
 
   static boolean isMangroveRootsId(String blockId) {
     return "minecraft:mangrove_roots".equals(blockId);
+  }
+
+  static boolean isWarpedTreeLogId(String blockId) {
+    return "minecraft:warped_stem".equals(blockId) || "minecraft:warped_hyphae".equals(blockId);
+  }
+
+  static boolean isWarpedShroomlightId(String blockId) {
+    return "minecraft:shroomlight".equals(blockId);
+  }
+
+  static boolean belongsToOriginalTree(int originalDistance, int otherTreeDistance) {
+    return originalDistance >= 0 && (otherTreeDistance < 0 || originalDistance <= otherTreeDistance);
   }
 
   /**

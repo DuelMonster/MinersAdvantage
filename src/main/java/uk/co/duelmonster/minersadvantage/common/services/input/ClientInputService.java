@@ -104,9 +104,12 @@ public final class ClientInputService {
 
       if (!updatedEnabled && feature == FeatureId.EXCAVATION) {
         excavationToggled = false;
-      } else if (!updatedEnabled && feature == FeatureId.SHAFTANATION) {
-        shaftVentToggled = false;
       }
+    }
+    if (!ShaftVentRouting.isAnyFeatureEnabled(
+        features.getOrDefault(FeatureId.SHAFTANATION, false),
+        features.getOrDefault(FeatureId.VENTILATION, false))) {
+      shaftVentToggled = false;
     }
 
     ClientInputState updatedState = new ClientInputState(
@@ -150,7 +153,9 @@ public final class ClientInputService {
     }
 
     boolean shaftEnabled = features.getOrDefault(FeatureId.SHAFTANATION, false);
-    boolean shaftVentToggled = shaftEnabled && pressedActions.contains(ClientAction.SHAFT_VENT_TOGGLE);
+    boolean ventilationEnabled = features.getOrDefault(FeatureId.VENTILATION, false);
+    boolean shaftVentToggled = ShaftVentRouting.isAnyFeatureEnabled(shaftEnabled, ventilationEnabled)
+        && pressedActions.contains(ClientAction.SHAFT_VENT_TOGGLE);
     boolean illuminationEnabled = features.getOrDefault(FeatureId.ILLUMINATION, false);
 
     int selectedExcavationShapeIndex = state.selectedExcavationShapeIndex();

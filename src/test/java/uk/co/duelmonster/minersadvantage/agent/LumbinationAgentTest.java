@@ -37,4 +37,21 @@ class LumbinationAgentTest {
     assertFalse(LumbinationAgent.isMangroveRootsId("minecraft:oak_leaves"));
     assertFalse(LumbinationAgent.isMangroveRootsId(null));
   }
+
+  @Test
+  void recognizesWarpedTreeComponentsWithoutMatchingOtherTreeLights() {
+    assertTrue(LumbinationAgent.isWarpedTreeLogId("minecraft:warped_stem"));
+    assertTrue(LumbinationAgent.isWarpedTreeLogId("minecraft:warped_hyphae"));
+    assertFalse(LumbinationAgent.isWarpedTreeLogId("minecraft:crimson_stem"));
+    assertTrue(LumbinationAgent.isWarpedShroomlightId("minecraft:shroomlight"));
+    assertFalse(LumbinationAgent.isWarpedShroomlightId("minecraft:glowstone"));
+  }
+
+  @Test
+  void assignsConnectedLogsToTheNearestGroundedTreeBase() {
+    assertTrue(LumbinationAgent.belongsToOriginalTree(2, 3));
+    assertTrue(LumbinationAgent.belongsToOriginalTree(2, 2));
+    assertFalse(LumbinationAgent.belongsToOriginalTree(4, 3));
+    assertFalse(LumbinationAgent.belongsToOriginalTree(-1, 3));
+  }
 }
