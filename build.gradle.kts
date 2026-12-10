@@ -496,6 +496,7 @@ publishing {
 //    ./gradlew :versions/1.21.11-fabric:publishModrinth
 //    ./gradlew :versions/1.21.11-neoforge:publishCurseForge
 //    ./gradlew chiseledPublishAll   (publishes all nodes)
+//    ./gradlew chiseledPublishLatest (publishes the latest Minecraft version for both loaders)
 // ────────────────────────────────────────────────────────────
 
 // Determine the production JAR task name for this node.

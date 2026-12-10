@@ -322,7 +322,8 @@ After changing the active node, a regular build targets that node:
 ## CI and Release Notes
 
 - `chiseledBuild` is the canonical multi-node compile gate.
-- `chiseledPublishAll` and publication blocks support artifact publishing workflows.
+- `chiseledPublishAll` publishes every configured node; `chiseledPublishLatest` selects the numerically newest `deps.minecraft` and publishes only its Fabric and NeoForge nodes.
+- Both aggregate publish tasks use the normal `publishMods` destination setup, which targets Modrinth and/or CurseForge when their tokens are configured.
 - `packageRelease` tasks copy remapped/production jars into `releases/`.
 - See [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for end-to-end pre-release and publish gating.
 
@@ -336,6 +337,12 @@ Preview what would be uploaded without publishing:
 
 ```bash
 ./gradlew :1.21.11-fabric:printReleaseChangelog
+```
+
+Publish only the latest configured Minecraft version for both loaders:
+
+```bash
+./gradlew chiseledPublishLatest
 ```
 
 The post-2.21 optimization replay extension (Commits 15-20) is closed in `2.22.0`.

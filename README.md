@@ -324,7 +324,7 @@ Substitution includes an advanced `selectionRules` profile in runtime config def
 | Loaders            | Fabric and NeoForge are both targets.                                                                  |
 | Fabric dependency  | Fabric API is required for Fabric installations.                                                       |
 | Multiplayer        | Install the matching loader/version jar on both client and server for full feature behavior.           |
-| Build              | The repository compile matrix and `chiseledBuild` cover all ten nodes.                                |
+| Build              | All nodes are built; `chiseledPublishLatest` publishes the newest version on both loaders.                 |
 | Prior 26.3 issue   | A prior NeoForm rebuild failure originated upstream in `HolderSet`; local matrix validation covers the target. |
 
 ## Technical Documentation

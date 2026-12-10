@@ -30,6 +30,42 @@ tasks.register("chiseledPublishAll") {
     dependsOn(stonecutter.tasks.named("publishMods"))
 }
 
+fun compareMinecraftVersions(left: String, right: String): Int {
+    val leftParts = left.split('.').map { it.toIntOrNull() ?: error("Invalid Minecraft version: $left") }
+    val rightParts = right.split('.').map { it.toIntOrNull() ?: error("Invalid Minecraft version: $right") }
+    for (index in 0 until maxOf(leftParts.size, rightParts.size)) {
+        val comparison = leftParts.getOrElse(index) { 0 }.compareTo(rightParts.getOrElse(index) { 0 })
+        if (comparison != 0) return comparison
+    }
+    return 0
+}
+
+val chiseledPublishLatest = tasks.register("chiseledPublishLatest") {
+    group = "publishing"
+    description = "Publishes the latest configured Minecraft version for Fabric and NeoForge."
+}
+
+gradle.projectsEvaluated {
+    val configuredNodes = subprojects.mapNotNull { node ->
+        val minecraftVersion = node.findProperty("deps.minecraft") as? String
+        val isLoaderNode = node.name.matches(Regex("""^\d+(?:\.\d+){1,3}-(fabric|neoforge)$"""))
+        if (minecraftVersion != null && isLoaderNode) node to minecraftVersion else null
+    }
+    val latestMinecraftVersion = configuredNodes
+        .map { it.second }
+        .distinct()
+        .maxWithOrNull(Comparator(::compareMinecraftVersions))
+        ?: error("No Minecraft loader nodes are configured for chiseledPublishLatest.")
+    val latestNodes = configuredNodes.filter { it.second == latestMinecraftVersion }
+    val latestLoaders = latestNodes.map { it.first.name.substringAfterLast("-") }.toSet()
+    check(latestLoaders.containsAll(setOf("fabric", "neoforge"))) {
+        "Minecraft $latestMinecraftVersion must have both Fabric and NeoForge nodes for chiseledPublishLatest."
+    }
+    chiseledPublishLatest.configure {
+        dependsOn(latestNodes.map { "${it.first.path}:publishMods" })
+    }
+}
+
 // chiseledPackageRelease: copies the production JAR for every node into releases/.
 // Run with:  ./gradlew chiseledPackageRelease
 tasks.register("chiseledPackageRelease") {

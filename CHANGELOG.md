@@ -1,3 +1,7 @@
+## 2.33.0
+
+- Add a Gradle task to publish the latest configured Minecraft version for both Fabric and NeoForge.
+
 ## 2.32.0
 
 - Add Minecraft 26.4 support for Fabric and NeoForge.
