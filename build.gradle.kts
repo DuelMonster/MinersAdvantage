@@ -11,6 +11,7 @@ import java.util.zip.ZipFile
 
 plugins {
     id("net.neoforged.moddev") version "2.0.147" apply false
+    id("net.fabricmc.fabric-loom") version "1.20.0-alpha.37" apply false
     // Modstitch: the unified build plugin that abstracts Fabric Loom and NeoForge MDG.
     // Only one platform is "active" per node — determined by modstitch.platform in
     // the node's versioned gradle.properties.
@@ -32,6 +33,9 @@ fun prop(name: String, consumer: (prop: String) -> Unit) {
 // The Minecraft version for this node (e.g. "1.21.11")
 val minecraft = property("deps.minecraft") as String
 val mcVersion = minecraft.substringBefore(".").toInt()
+val mcMinorVersion = minecraft.split(".").getOrNull(1)?.toIntOrNull() ?: 0
+val isMc26_3 = mcVersion == 26 && mcMinorVersion == 3
+val isMc26AtLeast3 = mcVersion == 26 && mcMinorVersion >= 3
 // Which loader is this node for? Extracted from the project name (e.g. "1.21.11-fabric" → "fabric")
 val loader = name.substringAfterLast("-")
 val isFabric = loader == "fabric"
@@ -46,6 +50,8 @@ val clothConfigVersion = when ("$minecraft-$loader") {
     "26.2-neoforge" -> "26.2.155"
     "26.3-fabric" -> "26.3.159"
     "26.3-neoforge" -> "26.3.159"
+    "26.4-fabric" -> "26.4.162"
+    "26.4-neoforge" -> "26.4.162"
     else -> error("No Cloth Config version mapping for $minecraft-$loader")
 }
 
@@ -160,7 +166,7 @@ stonecutter {
     constants.match(loader, "fabric", "neoforge")
     constants.match(if (minecraft.startsWith("1.21.")) "mc1" else "mc26", "mc1", "mc26")
 
-    replacements.string(current.parsed >= "26.3", "mc26_3_api") {
+    replacements.string(isMc26AtLeast3, "mc26_3_api") {
         replace("return item instanceof AxeItem;", "return item.getDefaultInstance().is(ItemTags.AXES);")
         replace("return item instanceof HoeItem;", "return item.getDefaultInstance().is(ItemTags.HOES);")
         replace("return item instanceof ShovelItem;", "return item.getDefaultInstance().is(ItemTags.SHOVELS);")
@@ -176,12 +182,15 @@ stonecutter {
         replace("org.lwjgl.glfw.GLFW.GLFW_KEY_KP_2", "InputConstants.KEY_NUMPAD2")
         replace("org.lwjgl.glfw.GLFW.GLFW_KEY_KP_7", "InputConstants.KEY_NUMPAD7")
         replace("org.lwjgl.glfw.GLFW.GLFW_KEY_KP_8", "InputConstants.KEY_NUMPAD8")
-        replace("com.mojang.blaze3d.pipeline.", "com.mojang.renderpearl.api.pipeline.")
-        replace("com.mojang.blaze3d.platform.CompareOp", "com.mojang.renderpearl.api.pipeline.CompareOp")
-        replace("com.mojang.blaze3d.vertex.VertexFormat", "com.mojang.renderpearl.api.vertex.VertexFormat")
         replace("import net.minecraft.client.renderer.rendertype.OutputTarget;", "// OutputTarget was removed in 26.3.")
         replace(".setOutputTarget(OutputTarget.ITEM_ENTITY_TARGET)", "/* OutputTarget was removed in 26.3. */")
     }
+
+    replacements.string(isMc26_3, "mc26_3_renderer_imports") {
+        replace("import com.mojang.blaze3d.pipeline.RenderPipeline;", "import com.mojang.renderpearl.api.pipeline.RenderPipeline;")
+        replace("import com.mojang.blaze3d.vertex.VertexFormat;", "import com.mojang.renderpearl.api.vertex.VertexFormat;")
+    }
+
 }
 
 // Java bytecode target per release line.

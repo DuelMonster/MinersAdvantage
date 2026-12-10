@@ -622,7 +622,11 @@ public final class MinersAdvantageConfigScreen {
     Button anchor = null;
     for (Object child : screen.children()) {
       if (child instanceof Button button && button.getY() >= footerTop) {
-        button.visible = false;
+        //? if >=26.4 {
+        button.setVisible(false);
+        //?} else {
+        /*button.visible = false;*/
+        //?}
         button.active = false;
         anchor = button;
       }

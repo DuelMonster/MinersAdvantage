@@ -1,3 +1,7 @@
+## 2.32.0
+
+- Add Minecraft 26.4 support for Fabric and NeoForge.
+
 ## 2.31.0
 
 - Make Ventilation width and depth carve a centered shaft cross-section starting at the originating block's Y level, align its preview with the carved volume, honor each feature's enabled setting independently, and add a brief cooldown to prevent rapid repeat shaft/vent triggers.

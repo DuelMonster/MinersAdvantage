@@ -27,7 +27,7 @@ Run the same validations enforced by hooks:
 2. Optimization validation.
 3. Documentation validation.
 4. Full test suite.
-5. Full compile matrix (all 6 nodes).
+5. Full compile matrix (all 10 nodes).
 6. Changelog validation.
 
 ## In-Game Validation Rule
@@ -52,6 +52,10 @@ Run the same validations enforced by hooks:
    - `26.1.2-neoforge`
    - `26.2-fabric`
    - `26.2-neoforge`
+   - `26.3-fabric`
+   - `26.3-neoforge`
+   - `26.4-fabric`
+   - `26.4-neoforge`
 2. Confirm platform metadata (icon/mod metadata) remains valid across loaders.
 3. Confirm no known high-severity regressions are open for this release cut.
 4. Preview the release notes that will be uploaded (spans every changelog section newer than the version already live on Modrinth):

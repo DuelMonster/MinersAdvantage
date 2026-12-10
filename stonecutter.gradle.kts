@@ -9,7 +9,7 @@ plugins {
 // The currently active development node.
 // Switch via the IDE "Stonecutter > Switch version" task or Stonecutter Gradle tasks.
 stonecutter {
-    active("26.3-fabric")
+    active("26.4-fabric")
 }
 
 

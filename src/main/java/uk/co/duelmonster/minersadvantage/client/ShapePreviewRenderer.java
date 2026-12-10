@@ -1,4 +1,5 @@
 //~ mc26_3_api
+//~ mc26_3_renderer_imports
 package uk.co.duelmonster.minersadvantage.client;
 
 import java.util.Objects;
@@ -8,20 +9,34 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.lang.reflect.Method;
+//? if >=26.3 {
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+//?} else {
+/*import com.mojang.blaze3d.pipeline.BlendFunction;
+*///?}
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 //? if mc1 {
 /*import com.mojang.blaze3d.platform.DepthTestFunction;
 *///?} else {
+//? if >=26.3 {
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
+//?} else {
+/*import com.mojang.blaze3d.pipeline.ColorTargetState;
+import com.mojang.blaze3d.pipeline.DepthStencilState;
+import com.mojang.blaze3d.platform.CompareOp;
+*///?}
 //?}
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.renderpearl.api.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.RenderPipelines;
+//? if >=26.4 {
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
+//?} else {
+/*import net.minecraft.client.renderer.RenderPipelines;
+*///?}
 //? if mc26 {
 import net.minecraft.client.renderer.rendertype.LayeringTransform;
 //?}
@@ -243,7 +258,12 @@ public final class ShapePreviewRenderer {
         .withLocation("pipeline/minersadvantage_lines_translucent_no_depth")
         .build();
 
-    RenderSetup setup = RenderSetup.builder(pipeline)
+    //? if >=26.4 {
+    var setupBuilder = RenderSetup.builder(stage -> pipeline);
+    //?} else {
+    /*var setupBuilder = RenderSetup.builder(pipeline);
+    *///?}
+    RenderSetup setup = setupBuilder
         .setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
         /* OutputTarget was removed in 26.3. */
         .createRenderSetup();

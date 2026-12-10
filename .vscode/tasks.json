@@ -127,8 +127,8 @@
       "id": "mcVersion",
       "type": "pickString",
       "description": "Which Minecraft version?",
-      "options": ["1.21.11", "26.1.2", "26.2", "26.3"],
-      "default": "26.2"
+      "options": ["1.21.11", "26.1.2", "26.2", "26.3", "26.4"],
+      "default": "26.4"
     }
   ]
 }

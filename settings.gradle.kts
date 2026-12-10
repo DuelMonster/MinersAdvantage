@@ -45,8 +45,9 @@ stonecutter {
         mc("26.1.2", listOf("fabric", "neoforge"))
         mc("26.2", listOf("fabric", "neoforge"))
         mc("26.3", listOf("fabric", "neoforge"))
+        mc("26.4", listOf("fabric", "neoforge"))
 
-        vcsVersion = "26.3-fabric"
+        vcsVersion = "26.4-fabric"
     }
 }
 

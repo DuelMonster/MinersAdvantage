@@ -12,7 +12,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.SoundType;
+//? if >=26.4 {
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
+//?} else {
+/*import net.minecraft.world.level.block.SoundType;
+*///?}
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.sounds.SoundSource;
@@ -247,14 +251,25 @@ public abstract class Agent {
       BlockState afterState = world.getBlockState(placementPos);
       boolean placed = !afterState.equals(beforeState);
       if (placed) {
-        SoundType soundType = afterState.getSoundType();
+        //? if >=26.4 {
+        BlockSoundSet soundSet = afterState.getSounds(world);
+        soundSet.placeSound().ifPresent(sound -> world.playSound(
+            null,
+            placementPos,
+            sound,
+            SoundSource.BLOCKS,
+            (soundSet.volume() + 1.0F) / 2.0F,
+            soundSet.pitch() * 0.8F));
+        //?} else {
+        /*SoundType soundType = afterState.getSoundType();
         world.playSound(
             null,
             placementPos,
             soundType.getPlaceSound(),
             SoundSource.BLOCKS,
             (soundType.getVolume() + 1.0F) / 2.0F,
-            soundType.getPitch() * 0.8F);
+            soundType.getPitch() * 0.8F);*/
+        //?}
       }
       return result.consumesAction() || placed;
     } finally {

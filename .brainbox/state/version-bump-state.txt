@@ -1,2 +1,2 @@
-Last Bumped Date: 2026-11-01
-Next Version: 2.32.0
+Last Bumped Date: 2026-12-10
+Next Version: 2.33.0
