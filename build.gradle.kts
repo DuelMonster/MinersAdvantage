@@ -52,6 +52,8 @@ val clothConfigVersion = when ("$minecraft-$loader") {
     "26.3-neoforge" -> "26.3.159"
     "26.4-fabric" -> "26.4.162"
     "26.4-neoforge" -> "26.4.162"
+    "26.4.1-fabric" -> "26.4.173"
+    "26.4.1-neoforge" -> "26.4.173"
     else -> error("No Cloth Config version mapping for $minecraft-$loader")
 }
 

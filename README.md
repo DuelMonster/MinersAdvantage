@@ -23,7 +23,7 @@ If you have ever thought "I only wanted a few stacks of stone, why am I still he
 - Veination: mines complete ore veins with configurable controls.
 - Ventilation: digs vertical shafts (up or down) with optional ladder placement.
 - Server-aware syncing: gameplay settings are synchronized and can be server-authoritative in multiplayer.
-- Multi-loader + multi-version support: Fabric and NeoForge builds are produced from one shared codebase across `1.21.11`, `26.1.2`, `26.2`, `26.3`, and `26.4`.
+- Multi-loader + multi-version support: Fabric and NeoForge builds are produced from one shared codebase across `1.21.11`, `26.1.2`, `26.2`, `26.3`, `26.4`, and `26.4.1`.
 
 ## How It Works
 
@@ -320,7 +320,7 @@ Substitution includes an advanced `selectionRules` profile in runtime config def
 
 | Topic              | Status                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
-| Minecraft versions | `1.21.11`, `26.1.2`, `26.2`, `26.3`, and `26.4` nodes are maintained.                                  |
+| Minecraft versions | `1.21.11`, `26.1.2`, `26.2`, `26.3`, `26.4`, and `26.4.1` nodes are maintained.                       |
 | Loaders            | Fabric and NeoForge are both targets.                                                                  |
 | Fabric dependency  | Fabric API is required for Fabric installations.                                                       |
 | Multiplayer        | Install the matching loader/version jar on both client and server for full feature behavior.           |

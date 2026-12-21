@@ -235,8 +235,10 @@ Configured nodes:
 - `26.3-neoforge`
 - `26.4-fabric`
 - `26.4-neoforge`
+- `26.4.1-fabric`
+- `26.4.1-neoforge`
 
-Minecraft 26.3 moves the RenderPearl pipeline and removes the old axe/hoe/shovel item classes. Its targets use ItemTags for tool-family checks, RenderPearl pipeline types for previews, and the revised InputConstants key API. Minecraft 26.4 adds Fabric and NeoForge targets and reuses the `mc26_3_api` compatibility adaptations. A previous NeoForge 26.3.0.35-beta rebuild failed while recompiling upstream NeoForm `26.3-1` sources (`HolderSet$1.contents()` visibility conflict), before MinersAdvantage code was compiled. The ten-node compile matrix and `chiseledBuild` are the project-wide build gates.
+Minecraft 26.3 moves the RenderPearl pipeline and removes the old axe/hoe/shovel item classes. Its targets use ItemTags for tool-family checks, RenderPearl pipeline types for previews, and the revised InputConstants key API. Minecraft 26.4 and 26.4.1 provide Fabric and NeoForge targets and reuse the `mc26_3_api` compatibility adaptations. A previous NeoForge 26.3.0.35-beta rebuild failed while recompiling upstream NeoForm `26.3-1` sources (`HolderSet$1.contents()` visibility conflict), before MinersAdvantage code was compiled. The twelve-node compile matrix and `chiseledBuild` are the project-wide build gates.
 
 Node-specific properties live under `versions/<node>/gradle.properties`. That file is the only thing a node directory owns; everything else under `versions/` is generated build output and is not tracked.
 
@@ -244,7 +246,7 @@ Node-specific properties live under `versions/<node>/gradle.properties`. That fi
 
 All Java sources, including loader-specific ones, live in the single shared tree at `src/main/java` and are preprocessed by Stonecutter. Organize shared behavior under `common`, loader-neutral client code under `client`, and platform integrations under `platform/fabric` or `platform/neoforge`. Keep client-specific adapters in the matching `platform/<loader>/client` package.
 
-The configured Java source sets do not include `versions/<node>/src`; node-local Java placed there would not be compiled or packaged. Keep all ten loader/version combinations in the shared source model; node directories own only `gradle.properties`. `validate-compile-matrix` fails immediately if any `versions/<node>/src` directory exists, before it runs any Gradle task and regardless of `MA_SKIP_COMPILE_MATRIX`.
+The configured Java source sets do not include `versions/<node>/src`; node-local Java placed there would not be compiled or packaged. Keep all twelve loader/version combinations in the shared source model; node directories own only `gradle.properties`. `validate-compile-matrix` fails immediately if any `versions/<node>/src` directory exists, before it runs any Gradle task and regardless of `MA_SKIP_COMPILE_MATRIX`.
 
 Loader- and version-specific code is expressed with Stonecutter comment conditions:
 
@@ -287,6 +289,7 @@ Examples:
 ./gradlew :26.2-fabric:runClient
 ./gradlew :26.3-fabric:runClient
 ./gradlew :26.4-fabric:runClient
+./gradlew :26.4.1-fabric:runClient
 ```
 
 ### Run Tests
