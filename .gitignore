@@ -36,3 +36,5 @@ versions/*/**
 .github/prompts/
 
 .refact/*
+
+.vscode/launch.json
